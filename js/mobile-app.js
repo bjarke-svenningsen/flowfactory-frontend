@@ -6,7 +6,7 @@ import { queueCount, cacheClear } from './offline-queue.js';
 
 // Versionsangivelse - vises nederst i Min profil og logs i konsollen.
 // Husk at holde den i synk med CACHE_NAME i service-worker.js.
-export const APP_VERSION = '1.1-mobil (SW v198)';
+export const APP_VERSION = '1.1-mobil (SW v199)';
 try { console.log('SG Seest mobil-app v' + APP_VERSION); } catch (e) { /* ok */ }
 
 const $ = (id) => document.getElementById(id);
@@ -468,14 +468,17 @@ async function renderTid(orderId) {
 
   let scaleHtml = '';
   for (let h = SCALE_START; h <= SCALE_END; h++) {
-    scaleHtml += '<div class="m-tl-hour" style="top:calc(' + ((h - SCALE_START) * PX_PER_H) + 'px - 1px)"><span>' + String(h).padStart(2, '0') + '</span></div>';
+    scaleHtml += '<button class="m-tl-hour" style="top:calc(' + ((h - SCALE_START) * PX_PER_H) + 'px - 1px)" data-tidslot="' + h + '" aria-label="Registrer fra ' + h + ':00"><span>' + String(h).padStart(2, '0') + '</span></button>';
   }
   const blocksHtml = sorted.map(en =>
-    '<button class="m-tl-block ' + blockCls(en) + '" style="top:' + topOf(en) + '%;height:calc(' + heightPct(en) + '% - 4px);left:calc(' + (en.__lane * 100 / laneCount) + '% + 3px);width:calc(' + (100 / laneCount) + '% - 6px)" data-tidenday="1">' +
+    '<button class="m-tl-block ' + blockCls(en) + '" style="top:' + topOf(en) + '%;height:calc(' + heightPct(en) + '% - 4px);left:calc(' + (en.__lane * 100 / laneCount) + '% + 3px);width:calc(' + (100 / laneCount) + '% - 6px)" data-tidentry="' + esc(String(en.id)) + '">' +
       '<b>(' + esc(String(en.duration_hours)) + ')</b> ' + esc(en.start_time || '') + '-' + esc(en.end_time || '') + '<br>' + esc(blockLbl(en)) +
       (en.notes ? '<br><span class="m-tl-notes">' + esc(en.notes) + '</span>' : '') +
     '</button>').join('') +
     qOnDay.map(() => '<div class="m-tl-block workshop queued" style="left:3px;width:calc(100% - 6px)">Venter i køen…</div>').join('');
+  // id -> entry til redigering/sletning
+  tidState._entriesById = {};
+  sorted.forEach(en => { tidState._entriesById[String(en.id)] = en; });
 
   const selD = new Date(tidState.date + 'T12:00:00');
   const dayTitle = DAY_LONG[selD.getDay()] + '<br><span style="font-weight:400;font-size:12px;color:var(--m-muted)">' + fmtDayNo(tidState.date) + ' · Timer: ' + hoursLabel(dayEns) + ' t</span>';
@@ -513,7 +516,7 @@ async function renderTid(orderId) {
   let formHtml = '';
   if (tidState.dayOpen) {
     const orderLabel = tidState.orderId ? (sagLine || 'Sag #' + tidState.orderId) : 'Ingen sag valgt (Værksted/Overtid/Sygdom)';
-    formHtml = '<div class="m-card"><h2><i data-lucide="clock"></i>Ny registrering ' + esc(fmtDayNo(tidState.date)) + '</h2>' +
+    formHtml = '<div class="m-modal-overlay" id="mTidModal"><div class="m-modal-card"><div class="m-card" style="margin:0"><h2><i data-lucide="' + (tidState.editId ? 'pencil' : 'clock') + '"></i>' + (tidState.editId ? 'Rediger registrering' : 'Ny registrering ' + esc(fmtDayNo(tidState.date))) + '</h2>' +
       '<div class="m-addr-label">Sag</div><div class="m-addr" style="margin-bottom:4px">' + esc(orderLabel) + '</div>' +
       '<label class="m-label" for="mTidDate">Dato</label><input class="m-input" type="date" id="mTidDate" value="' + tidState.date + '">' +
       '<label class="m-label" for="mTidType">Type</label><select class="m-select" id="mTidType">' +
@@ -529,17 +532,19 @@ async function renderTid(orderId) {
         '<div style="flex:1"><label class="m-label" for="mTidEnd">Til (fx 15:00)</label><input class="m-input" type="text" id="mTidEnd" inputmode="numeric" maxlength="5" placeholder="15:00" value="' + esc(tidState.end) + '"></div>' +
       '</div>' +
       '<label class="m-label" for="mTidNotes">Bemærkning (valgfri)</label><textarea class="m-textarea" id="mTidNotes" rows="2"></textarea>' +
-      '<button class="m-btn m-btn-block" id="mTidSave" style="margin-top:14px"><i data-lucide="check"></i>Gem registrering</button>' +
+      '<button class="m-btn m-btn-block" id="mTidSave" style="margin-top:14px"><i data-lucide="check"></i>' + (tidState.editId ? 'Opdater' : 'Gem registrering') + '</button>' +
+      (tidState.editId ? '<button class="m-btn m-btn-danger m-btn-block" id="mTidDelete" data-tiddel="' + esc(String(tidState.editId)) + '" style="margin-top:8px"><i data-lucide="trash-2"></i>Slet registrering</button>' : '') +
       '<button class="m-btn m-btn-secondary m-btn-block" id="mTidClose" style="margin-top:8px"><i data-lucide="x"></i>Luk</button>' +
       (tidState.orderId ? '<button class="m-btn m-btn-secondary m-btn-block" id="mTidGoSag" style="margin-top:8px"><i data-lucide="undo-2"></i>Tilbage til sagen</button>' : '') +
       '</div>' +
-      (existingToday.length ? '<div class="m-card"><h2><i data-lucide="list"></i>Registreret ' + esc(fmtDayNo(tidState.date)) + '</h2>' +
+      (existingToday.length ? '<div class="m-card" style="margin:10px 0 0"><h2><i data-lucide="list"></i>Registreret ' + esc(fmtDayNo(tidState.date)) + '</h2>' +
         existingToday.map(en => {
           const cls = en.entry_type === 'sick' ? 'sick' : en.entry_type === 'workshop' ? 'workshop' : ((String(en.material_number) === '8001') ? 'overtime' : 'order');
           const lbl = en.entry_type === 'sick' ? 'Sygdom' : en.entry_type === 'workshop' ? 'Værksted' : (String(en.material_number) === '8001' ? 'Overtid' : 'Ordre');
           return '<div class="m-entry-row"><span class="m-entry-type ' + cls + '">' + lbl + '</span>' +
             '<span class="m-entry-meta">' + esc(en.start_time || '') + '–' + esc(en.end_time || '') + '</span><span class="m-entry-hours">' + esc(String(en.duration_hours)) + ' t</span></div>';
-        }).join('') + '</div>' : '');
+        }).join('') + '</div>' : '') +
+      '</div></div>';
   }
 
   return '<div class="m-card"><h2><i data-lucide="calendar-days"></i>Min tid</h2>' +
@@ -589,8 +594,57 @@ document.addEventListener('click', async (e) => {
     render();
     return;
   }
+  const entBtn = e.target.closest && e.target.closest('[data-tidentry]');
+  if (entBtn) {
+    const en = (tidState._entriesById || {})[entBtn.dataset.tidentry];
+    if (en) {
+      tidState.editId = en.id;
+      tidState.date = en.date;
+      tidState.weekAnchor = en.date;
+      tidState.type = en.entry_type === 'sick' ? 'sick' : en.entry_type === 'workshop' ? 'workshop' : ((String(en.material_number) === '8001') ? 'overtime' : 'order');
+      tidState.selOrderId = en.order_id ? String(en.order_id) : '';
+      tidState.start = en.start_time || '07:00';
+      tidState.end = en.end_time || '16:00';
+      tidState.notes = en.notes || '';
+      tidState.dayOpen = true;
+      render();
+    }
+    return;
+  }
+  const slotBtn = e.target.closest && e.target.closest('[data-tidslot]');
+  if (slotBtn) {
+    const h = Number(slotBtn.dataset.tidslot);
+    tidState.editId = null;
+    tidState.dayOpen = true;
+    tidState.start = String(h).padStart(2, '0') + ':00';
+    tidState.end = String(Math.min(h + 1, 23)).padStart(2, '0') + ':00';
+    render();
+    return;
+  }
+  if (e.target.id === 'mTidModal') {
+    tidState.dayOpen = false;
+    tidState.editId = null;
+    render();
+    return;
+  }
+  const delTimeBtn = e.target.closest && e.target.closest('[data-tiddel]');
+  if (delTimeBtn) {
+    if (!confirm('Slet denne registrering?')) return;
+    if (!navigator.onLine) { toast('Sletning kræver internet', true); return; }
+    try {
+      const res = await fetch('/api/time-entries/' + delTimeBtn.dataset.tiddel, { method: 'DELETE', headers: { Authorization: 'Bearer ' + getToken() } });
+      if (res.status === 401) { onUnauthorized(); return; }
+      if (!res.ok) throw new Error('Kunne ikke slette');
+      toast('Registrering slettet');
+      tidState.dayOpen = false;
+      tidState.editId = null;
+      render();
+    } catch (err) { toast(err.message || 'Kunne ikke slette', true); }
+    return;
+  }
   const openBtn = e.target.closest && e.target.closest('#mTidOpen');
   if (openBtn) {
+    tidState.editId = null;
     tidState.dayOpen = true;
     tidState.start = '07:00';
     tidState.end = '16:00';
@@ -661,6 +715,29 @@ async function saveTimeEntry() {
     entry_type: typeDef.entryType,
   };
   const clientId = 't-' + Date.now() + '-' + Math.random().toString(36).slice(2, 10);
+
+  // Redigering: PUT (kraever internet)
+  if (tidState.editId) {
+    if (!navigator.onLine) { toast('Redigering kræver internet', true); return; }
+    try {
+      const res = await fetch('/api/time-entries/' + tidState.editId, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + getToken() },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 401) { onUnauthorized(); return; }
+      if (!res.ok) throw new Error(data.error || 'Kunne ikke opdatere');
+      toast('Registrering opdateret');
+      tidState.editId = null;
+      tidState.dayOpen = false;
+      render();
+      return;
+    } catch (err) {
+      toast(err.message || 'Kunne ikke opdatere', true);
+      return;
+    }
+  }
 
   if (navigator.onLine) {
     try {
