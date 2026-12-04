@@ -1,0 +1,257 @@
+/* css/mobile-app.css - SG Seest mobil-app (PWA)
+   Design: header #2D3139 (hvid tekst), baggrund #ECEEF1, hvide kort 14px radius,
+   accent #F5B800, Inter, Lucide-ikoner (ingen emoji), minimum 44px trykmål,
+   input >= 16px, safe-area. */
+:root {
+  --m-header: #2D3139;
+  --m-bg: #ECEEF1;
+  --m-card: #FFFFFF;
+  --m-accent: #F5B800;
+  --m-text: #1A1A1A;
+  --m-muted: #6B7280;
+  --m-border: #E1E4E9;
+  --m-danger: #DC2626;
+  --m-success: #16A34A;
+  --m-time-order: #F5B800;      /* Ordre: amber */
+  --m-time-workshop: #3B82F6;   /* Værksted: blå */
+  --m-time-overtime: #D99A00;   /* Overtid: mørkere amber */
+  --m-time-sick: #EC4899;       /* Sygdom: pink */
+  --m-radius: 14px;
+  --m-safe-top: env(safe-area-inset-top, 0px);
+  --m-safe-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+/* ---------- Basis ---------- */
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body {
+  margin: 0; padding: 0;
+  background: var(--m-bg);
+  color: var(--m-text);
+  font-family: 'Inter', -apple-system, 'Segoe UI', Roboto, sans-serif;
+  font-size: 16px;
+  -webkit-font-smoothing: antialiased;
+  overscroll-behavior-y: none;
+}
+body { min-height: 100vh; min-height: 100dvh; }
+button, input, select, textarea { font: inherit; }
+button { cursor: pointer; }
+h1, h2, h3 { margin: 0; font-weight: 700; }
+
+/* ---------- App-ramme ---------- */
+.m-app { display: flex; flex-direction: column; min-height: 100vh; min-height: 100dvh; }
+.m-header {
+  position: sticky; top: 0; z-index: 50;
+  background: var(--m-header); color: #fff;
+  padding-top: var(--m-safe-top);
+  display: flex; align-items: center; justify-content: space-between;
+  min-height: 56px; padding-left: 12px; padding-right: 12px;
+}
+.m-header-title { font-size: 18px; font-weight: 700; letter-spacing: .2px; }
+.m-header-btn {
+  background: none; border: none; color: #fff;
+  min-width: 44px; min-height: 44px;
+  display: flex; align-items: center; justify-content: center;
+  position: relative;
+}
+.m-header-btn svg { width: 24px; height: 24px; }
+.m-badge {
+  position: absolute; top: 4px; right: 4px;
+  background: var(--m-danger); color: #fff;
+  border-radius: 10px; font-size: 11px; line-height: 1;
+  padding: 3px 6px; font-weight: 700;
+}
+.m-content {
+  flex: 1;
+  padding: 12px 12px calc(24px + var(--m-safe-bottom));
+  max-width: 640px; width: 100%; margin: 0 auto;
+}
+
+/* ---------- Kort ---------- */
+.m-card {
+  background: var(--m-card);
+  border-radius: var(--m-radius);
+  padding: 14px;
+  margin-bottom: 12px;
+  box-shadow: 0 1px 2px rgba(45, 49, 57, .08);
+}
+.m-card h2 { font-size: 16px; margin-bottom: 10px; display: flex; align-items: center; gap: 8px; }
+.m-card h2 svg { width: 18px; height: 18px; color: var(--m-muted); }
+
+/* ---------- Knapper ---------- */
+.m-btn {
+  min-height: 44px;
+  border: none; border-radius: 10px;
+  padding: 10px 16px;
+  font-weight: 600; font-size: 16px;
+  background: var(--m-accent); color: #1A1A1A;
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+}
+.m-btn:active { opacity: .85; }
+.m-btn[disabled] { opacity: .5; cursor: default; }
+.m-btn-secondary { background: #fff; border: 1px solid var(--m-border); color: var(--m-text); }
+.m-btn-danger { background: var(--m-danger); color: #fff; }
+.m-btn svg { width: 20px; height: 20px; }
+.m-btn-block { width: 100%; }
+
+/* ---------- Inputs ---------- */
+.m-input, .m-select, .m-textarea {
+  width: 100%;
+  min-height: 44px;
+  font-size: 16px; /* >= 16px: forhindrer iOS auto-zoom */
+  padding: 10px 12px;
+  border: 1px solid var(--m-border);
+  border-radius: 10px;
+  background: #fff;
+  color: var(--m-text);
+}
+.m-label { display: block; font-size: 13px; font-weight: 600; color: var(--m-muted); margin: 10px 0 4px; }
+
+/* ---------- Sagsliste ---------- */
+.m-search-row { display: flex; gap: 8px; margin-bottom: 12px; }
+.m-filters { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 4px; margin-bottom: 10px; -webkit-overflow-scrolling: touch; }
+.m-filter-chip {
+  flex: 0 0 auto;
+  min-height: 36px;
+  border: 1px solid var(--m-border); border-radius: 18px;
+  background: #fff; color: var(--m-muted);
+  padding: 6px 14px; font-size: 14px; font-weight: 600;
+}
+.m-filter-chip.active { background: var(--m-header); color: #fff; border-color: var(--m-header); }
+.m-order-row {
+  background: var(--m-card);
+  border-radius: var(--m-radius);
+  padding: 12px 14px;
+  margin-bottom: 10px;
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  border: none; width: 100%; text-align: left;
+  box-shadow: 0 1px 2px rgba(45, 49, 57, .08);
+}
+.m-order-row:active { background: #F6F7F9; }
+.m-order-num { font-weight: 700; font-size: 16px; }
+.m-order-name { font-size: 14px; color: var(--m-muted); margin-top: 2px; }
+.m-order-stage {
+  flex: 0 0 auto;
+  font-size: 12px; font-weight: 700;
+  padding: 4px 10px; border-radius: 12px;
+  background: #FEF3C7; color: #92400E;
+}
+.m-empty { text-align: center; color: var(--m-muted); padding: 40px 12px; font-size: 15px; }
+
+/* ---------- Sagsdetaljer ---------- */
+.m-action-row { display: flex; gap: 10px; }
+.m-action-btn {
+  flex: 1;
+  min-height: 44px;
+  background: #fff; border: 1px solid var(--m-border); border-radius: 10px;
+  display: flex; align-items: center; justify-content: center; gap: 8px;
+  font-weight: 600; font-size: 15px;
+}
+.m-action-btn svg { width: 20px; height: 20px; color: var(--m-accent); }
+.m-addr { font-size: 15px; line-height: 1.5; }
+.m-addr-label { font-size: 13px; font-weight: 600; color: var(--m-muted); }
+
+/* ---------- Billeder ---------- */
+.m-photos { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.m-photo { aspect-ratio: 1; border-radius: 10px; overflow: hidden; background: var(--m-border); }
+.m-photo img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+/* ---------- Tid ---------- */
+.m-entry-row {
+  display: flex; align-items: center; gap: 10px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--m-border);
+}
+.m-entry-row:last-child { border-bottom: none; }
+.m-entry-type { flex: 0 0 auto; font-size: 12px; font-weight: 700; padding: 4px 10px; border-radius: 12px; color: #1A1A1A; }
+.m-entry-type.order { background: var(--m-time-order); }
+.m-entry-type.workshop { background: var(--m-time-workshop); color: #fff; }
+.m-entry-type.overtime { background: var(--m-time-overtime); }
+.m-entry-type.sick { background: var(--m-time-sick); color: #fff; }
+.m-entry-meta { flex: 1; font-size: 14px; }
+.m-entry-hours { font-weight: 700; font-size: 15px; }
+
+/* ---------- Menu (burger) ---------- */
+.m-menu-overlay {
+  position: fixed; inset: 0;
+  background: rgba(45, 49, 57, .5);
+  z-index: 90;
+}
+.m-menu {
+  position: fixed; top: 0; right: 0; bottom: 0;
+  width: min(300px, 84vw);
+  background: #fff;
+  z-index: 91;
+  padding: calc(16px + var(--m-safe-top)) 16px calc(16px + var(--m-safe-bottom));
+  display: flex; flex-direction: column;
+  box-shadow: -4px 0 16px rgba(0,0,0,.15);
+}
+.m-menu-item {
+  min-height: 44px;
+  display: flex; align-items: center; gap: 12px;
+  border: none; background: none;
+  font-size: 16px; font-weight: 600; text-align: left; width: 100%;
+  border-radius: 10px; padding: 8px 10px;
+}
+.m-menu-item svg { width: 22px; height: 22px; color: var(--m-muted); }
+.m-menu-item:active { background: var(--m-bg); }
+.m-menu-sep { height: 1px; background: var(--m-border); margin: 8px 0; }
+
+/* ---------- Installation / banners ---------- */
+.m-banner {
+  position: fixed;
+  left: 12px; right: 12px;
+  bottom: calc(12px + var(--m-safe-bottom));
+  z-index: 80;
+  background: var(--m-header); color: #fff;
+  border-radius: var(--m-radius);
+  padding: 14px;
+  display: flex; align-items: center; gap: 12px;
+  box-shadow: 0 6px 20px rgba(0,0,0,.25);
+}
+.m-banner p { margin: 0; flex: 1; font-size: 14px; }
+.m-banner .m-btn { min-height: 38px; padding: 6px 14px; }
+.m-banner-close { background: none; border: none; color: #fff; min-width: 44px; min-height: 44px; }
+
+/* ---------- Login i mobil-app ---------- */
+.m-login { max-width: 360px; margin: 12vh auto 0; padding: 0 16px; }
+.m-login img { display: block; margin: 0 auto 20px; max-height: 70px; opacity: .95; }
+.m-login .m-btn { margin-top: 16px; }
+.m-login-msg { margin-top: 12px; font-size: 14px; text-align: center; min-height: 20px; }
+.m-login-msg.error { color: var(--m-danger); }
+
+/* ---------- Status/feedback ---------- */
+.m-offline-note {
+  background: #FEF3C7; color: #92400E;
+  font-size: 13px; font-weight: 600;
+  border-radius: 10px; padding: 8px 12px;
+  margin-bottom: 10px;
+  display: none;
+}
+body.is-offline .m-offline-note { display: block; }
+.m-toast {
+  position: fixed;
+  left: 12px; right: 12px;
+  bottom: calc(12px + var(--m-safe-bottom));
+  z-index: 100;
+  background: var(--m-header); color: #fff;
+  border-radius: 12px; padding: 12px 16px;
+  font-size: 14px; text-align: center;
+  opacity: 0; pointer-events: none;
+  transition: opacity .25s;
+}
+.m-toast.show { opacity: 1; }
+.m-toast.error { background: var(--m-danger); }
+
+/* ---------- Spinner ---------- */
+.m-spinner {
+  width: 26px; height: 26px;
+  border: 3px solid var(--m-border);
+  border-top-color: var(--m-accent);
+  border-radius: 50%;
+  animation: mspin .8s linear infinite;
+  margin: 24px auto;
+}
+@keyframes mspin { to { transform: rotate(360deg); } }
+
+/* Lucide-ikoner generel stoerrelse */
+.lucide { width: 22px; height: 22px; }

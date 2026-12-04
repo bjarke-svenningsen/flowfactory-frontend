@@ -733,6 +733,53 @@ export async function initializeDatabase() {
       console.log('✅ Ren slaede gennemfoert - næste ordre får nummer 0001');
     }
 
+    // --- v188: Mobil-PWA migration ---
+    // Sikkerhedskopi foer migration: VACUUM INTO /data/backup-foer-mobil.db
+    // (kun hvis filen ikke findes i forvejen). Fejler backuppen, maas migrationen
+    // IKKE koere - vi smider en fejl saa serveren ikke starter med umigreret DB.
+    try {
+      const fsMod = await import('fs');
+      const pathMod = await import('path');
+      const { fileURLToPath } = await import('url');
+      const __dir = pathMod.dirname(fileURLToPath(import.meta.url));
+      const dataDir = process.env.DATA_DIR || __dir;
+      const backupPath = pathMod.join(dataDir, 'backup-foer-mobil.db');
+      if (!fsMod.existsSync(backupPath)) {
+        console.log('💾 Sikkerhedskopi foer mobil-migration: ' + backupPath);
+        await db.run(`VACUUM INTO '${backupPath.replace(/'/g, "''")}'`);
+        console.log('✅ Backup gennemfoert');
+      } else {
+        console.log('ℹ️ Backup findes allerede, springes over: ' + backupPath);
+      }
+    } catch (backupError) {
+      console.error('❌ Backup foer migration FEJLEDE - migration ufoert:', backupError.message);
+      throw new Error('Migration afbrudt: backup fejlede (' + backupError.message + ')');
+    }
+
+    // users.token_version: "Log ud fra alle enheder". Gamle tokens uden "ver"
+    // behandles som ver=0, saa ingen eksisterende brugere logges ud ved opdateringen.
+    {
+      const cols = await db.all(`PRAGMA table_info(users)`);
+      if (!cols.some(c => c.name === 'token_version')) {
+        await db.run(`ALTER TABLE users ADD COLUMN token_version INTEGER DEFAULT 0`);
+        console.log('✅ Added token_version column to users table');
+      }
+      // Idempotens til offline-koen (mobil): unikt klient-id pr. registrering/billede
+      const tcols = await db.all(`PRAGMA table_info(time_entries)`);
+      if (!tcols.some(c => c.name === 'client_id')) {
+        await db.run(`ALTER TABLE time_entries ADD COLUMN client_id TEXT`);
+        console.log('✅ Added client_id column to time_entries table');
+      }
+      const dcols = await db.all(`PRAGMA table_info(order_documents)`);
+      if (!dcols.some(c => c.name === 'client_id')) {
+        await db.run(`ALTER TABLE order_documents ADD COLUMN client_id TEXT`);
+        console.log('✅ Added client_id column to order_documents table');
+      }
+      await db.run(`CREATE UNIQUE INDEX IF NOT EXISTS idx_time_entries_client ON time_entries(client_id) WHERE client_id IS NOT NULL`);
+      await db.run(`CREATE UNIQUE INDEX IF NOT EXISTS idx_order_documents_client ON order_documents(client_id) WHERE client_id IS NOT NULL`);
+      console.log('✅ Mobil-migration gennemfoert');
+    }
+
     console.log('✅ All database tables initialized successfully!');
   } catch (error) {
     console.error('❌ Database initialization failed:', error);

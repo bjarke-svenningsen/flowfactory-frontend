@@ -1,6 +1,25 @@
 // js/login.js
 import { Auth } from './api.js';
 
+// Mobil (under ca. 700 px eller installeret PWA): token i localStorage + mobil-app.
+// Desktop beholder sessionStorage som hidtil.
+function isMobileDevice() {
+  return window.matchMedia('(max-width: 700px)').matches ||
+    window.navigator.standalone === true ||
+    window.matchMedia('(display-mode: standalone)').matches;
+}
+function storeSession(user, token) {
+  if (isMobileDevice()) {
+    try { localStorage.setItem('token', token); } catch (e) { /* privat tilstand: falder tilbage */ }
+    sessionStorage.setItem('token', token);
+    sessionStorage.setItem('currentUser', JSON.stringify(user));
+    return 'mobile.html';
+  }
+  sessionStorage.setItem('token', token);
+  sessionStorage.setItem('currentUser', JSON.stringify(user)); // Must be 'currentUser' for dashboard.js
+  return 'dashboard.html';
+}
+
 const form = document.getElementById('loginForm');
 const emailEl = document.getElementById('email');
 const passEl = document.getElementById('password');
@@ -15,14 +34,13 @@ form.addEventListener('submit', async (e) => {
   
   try {
     const { user, token } = await Auth.login(emailEl.value.trim(), passEl.value);
-    sessionStorage.setItem('token', token);
-    sessionStorage.setItem('currentUser', JSON.stringify(user)); // Must be 'currentUser' for dashboard.js
+    const dest = storeSession(user, token);
     
     msgEl.textContent = 'Login succesfuldt! Omdirigerer...';
     msgEl.className = 'message success';
     
     setTimeout(() => {
-      location.href = 'dashboard.html';
+      location.href = dest;
     }, 1000);
   } catch (err) {
     msgEl.textContent = err.message || 'Forkert email eller adgangskode';

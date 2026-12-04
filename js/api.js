@@ -4,7 +4,9 @@
 const API = '';
 
 function token() {
-  return sessionStorage.getItem('token') || '';
+  // Mobil-PWA: token i localStorage (skal overleve genstart af appen).
+  // Desktop: sessionStorage som hidtil. localStorage proeves foerst fallback.
+  return sessionStorage.getItem('token') || localStorage.getItem('token') || '';
 }
 
 async function api(path, opts = {}) {
@@ -37,11 +39,12 @@ export const Auth = {
       body: JSON.stringify({ name, email, password }),
     }),
   me: () => api('/api/users/me'),
-  updateMe: (data) => 
+  updateMe: (data) =>
     api('/api/users/me', {
       method: 'PUT',
       body: JSON.stringify(data),
     }),
+  logoutAll: () => api('/api/auth/logout-all', { method: 'POST' }),
 };
 
 export const Feed = {

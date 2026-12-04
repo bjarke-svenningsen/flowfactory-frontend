@@ -388,7 +388,13 @@ const upload = multer({
 // --- Helpers ---
 function signToken(user) {
   // is_admin skal vaere i tokenet (montor-routes bruger det til rolletjek)
-  return jwt.sign({ id: user.id, email: user.email, name: user.name, is_admin: !!user.is_admin }, JWT_SECRET, { expiresIn: '7d' });
+  // ver = users.token_version: "Log ud fra alle enheder" taeller op og invaliderer alle tokens.
+  // Manglende token_version i DB behandles som 0 (gamle tokens fortsaetter at virke).
+  return jwt.sign(
+    { id: user.id, email: user.email, name: user.name, is_admin: !!user.is_admin, ver: (user.token_version || 0) },
+    JWT_SECRET,
+    { expiresIn: '30d' } // mobil-PWA: brugeren skal forblive logget ind
+  );
 }
 
 function auth(req, res, next) {
@@ -400,9 +406,15 @@ function auth(req, res, next) {
     req.user = payload;
     // v88: is_admin slaas ALTID op i DB (ikke kun gamle tokens), saa rolleaendringer
     // fra Ledelsen slaar igennem med det samme - uden at brugeren skal logge ind igen.
-    db.get('SELECT is_admin FROM users WHERE id = ?', [req.user.id])
+    db.get('SELECT is_admin, token_version FROM users WHERE id = ?', [req.user.id])
       .then(function (u) {
         if (!u) return res.status(401).json({ error: 'Login ikke længere gyldigt' });
+        // token_version: "Log ud fra alle enheder" taeller op i DB og invaliderer
+        // alle tokens. Gammelte tokens uden "ver" behandles som ver=0, hvilket
+        // matcher DB's startvaerdi 0 - saa ingen logges ud ved opdateringen.
+        if (((req.user.ver || 0)) !== ((u.token_version || 0))) {
+          return res.status(401).json({ error: 'Login ikke længere gyldigt' });
+        }
         req.user.is_admin = !!u.is_admin;
         next();
       })
@@ -708,6 +720,35 @@ app.post('/api/auth/login', async (req, res) => {
     res.status(500).json({ error: 'Internal server error' });
   }
 });
+
+// Log ud fra ALLE enheder: taeller users.token_version op, saa alle udstedte
+// tokens (mobil localStorage + desktop sessionStorage) bliver ugyldige med det samme.
+app.post('/api/auth/logout-all', auth, async (req, res) => {
+  await db.run('UPDATE users SET token_version = COALESCE(token_version, 0) + 1 WHERE id = ?', [req.user.id]);
+  res.json({ success: true });
+});
+
+// --- Intern rate-limit (ingen nye pakker) ---
+// Simpel in-memory limiter per bruger+noegle. Bruges til upload-endpoints (mobil).
+const rateBuckets = new Map();
+function rateLimit(key, maxPerMinute) {
+  const now = Date.now();
+  const bucket = rateBuckets.get(key);
+  if (!bucket || now - bucket.windowStart > 60000) {
+    rateBuckets.set(key, { windowStart: now, count: 1 });
+    return null;
+  }
+  bucket.count++;
+  if (bucket.count > maxPerMinute) return true;
+  return null;
+}
+// Ryd gaarde buckets jævnligt saa Map'en ikke vokser uendeligt
+setInterval(() => {
+  const now = Date.now();
+  for (const [k, b] of rateBuckets) {
+    if (now - b.windowStart > 120000) rateBuckets.delete(k);
+  }
+}, 300000).unref?.();
 
 // Users
 app.get('/api/users/me', auth, async (req, res) => {

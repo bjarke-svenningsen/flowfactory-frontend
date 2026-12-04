@@ -1,10 +1,11 @@
 // SG Seest Gulvteknik Service Worker
 // Provides offline caching and PWA functionality
 
-const CACHE_NAME = 'breeze-portal-v186';
+const CACHE_NAME = 'breeze-portal-v187';
 const urlsToCache = [
   '/',
   '/dashboard.html',
+  '/mobile.html',
   '/pages/calendar.html',
   '/js/calendar.js',
   '/index.html',
@@ -13,12 +14,26 @@ const urlsToCache = [
   '/css/login.css',
   '/css/windows-dialog.css',
   '/css/mobile.css',
+  '/css/mobile-app.css',
   '/js/dashboard.js',
   '/js/login.js',
   '/js/api.js',
+  '/js/pwa-init.js',
+  '/js/offline-queue.js',
+  '/js/mobile-app.js',
+  '/manifest.json',
+  '/icons/icon-192.png',
+  '/icons/icon-512.png',
+  '/icons/icon-maskable-192.png',
+  '/icons/icon-maskable-512.png',
+  '/icons/apple-touch-icon.png',
   '/seestlogo.png',
   '/favicon.svg'
 ];
+
+// Mobil-endpoints som MAA caches til offline brug (indeholder ALDRIG oekonomi).
+// Alt andet under /api/ passeres urt - oeconomi og andre data caches aldrig.
+const MOBILE_CACHEABLE = ['/api/mobile/'];
 
 // Install event - cache resources
 self.addEventListener('install', event => {
@@ -41,7 +56,24 @@ self.addEventListener('fetch', event => {
   // Lad POST/PUT/DELETE og API/socket-trafik passere urÃ¸rt (POST mÃ¥ ikke caches, API mÃ¥ aldrig caches)
   if (event.request.method !== 'GET') return;
   const url = new URL(event.request.url);
-  if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/socket.io/') || url.pathname.startsWith('/uploads/')) return;
+  if (url.pathname.startsWith('/socket.io/') || url.pathname.startsWith('/uploads/')) return;
+  // Mobil-endpoints (GET): net foerst, fallback til cache - saa appen viser
+  // senest hentede sager uden net. Kun /api/mobile/ caches; aldrig oeconomi-endpoints.
+  if (url.pathname.startsWith('/api/')) {
+    if (!MOBILE_CACHEABLE.some(p => url.pathname.startsWith(p))) return;
+    event.respondWith(
+      fetch(event.request)
+        .then(response => {
+          if (response && response.ok) {
+            const copy = response.clone();
+            caches.open(CACHE_NAME).then(cache => cache.put(event.request, copy));
+          }
+          return response;
+        })
+        .catch(() => caches.match(event.request))
+    );
+    return;
+  }
   const shouldAlwaysFetch =
     event.request.url.includes('.html') ||
     event.request.url.includes('.js') ||

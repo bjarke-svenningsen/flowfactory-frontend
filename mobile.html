@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="da">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>SG Seest Portal</title>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+  <link rel="manifest" href="manifest.json" />
+  <meta name="theme-color" content="#2D3139">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="SG Seest">
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/mobile-app.css">
+  <script>
+    // Installation (Android): gem prompten til menu-knappen
+    window.__deferredInstallPrompt = null;
+    window.addEventListener('beforeinstallprompt', function (e) {
+      e.preventDefault();
+      window.__deferredInstallPrompt = e;
+      document.dispatchEvent(new CustomEvent('pwa-installable'));
+    });
+    window.promptPwaInstall = async function () {
+      const p = window.__deferredInstallPrompt;
+      if (!p) return false;
+      p.prompt();
+      await p.userChoice;
+      window.__deferredInstallPrompt = null;
+      return true;
+    };
+  </script>
+</head>
+<body>
+  <!-- Login-visning (vises naar der ikke er gyldigt token) -->
+  <div class="m-login" id="mLoginView" style="display:none">
+    <img src="seestlogo.png" alt="SG Seest Gulvteknik">
+    <form id="mLoginForm">
+      <label class="m-label" for="mEmail">E-mail</label>
+      <input class="m-input" type="email" id="mEmail" autocomplete="email" required>
+      <label class="m-label" for="mPass">Adgangskode</label>
+      <input class="m-input" type="password" id="mPass" autocomplete="current-password" required>
+      <button class="m-btn m-btn-block" type="submit">Log ind</button>
+    </form>
+    <div class="m-login-msg" id="mLoginMsg"></div>
+  </div>
+
+  <!-- App-shell -->
+  <div class="m-app" id="mApp" style="display:none">
+    <header class="m-header">
+      <button class="m-header-btn" id="mBackBtn" style="display:none" aria-label="Tilbage">
+        <i data-lucide="arrow-left"></i>
+      </button>
+      <span class="m-header-title" id="mTitle">SG Seest</span>
+      <button class="m-header-btn" id="mMenuBtn" aria-label="Menu">
+        <i data-lucide="menu"></i>
+      </button>
+    </header>
+    <main class="m-content">
+      <div class="m-offline-note">Ingen internetforbindelse – data vises fra sidst, ændringer lægges i kø.</div>
+      <div id="mView"><div class="m-spinner"></div></div>
+    </main>
+  </div>
+
+  <!-- Burgermenu -->
+  <div class="m-menu-overlay" id="mMenuOverlay" style="display:none"></div>
+  <nav class="m-menu" id="mMenu" style="display:none"></nav>
+
+  <div class="m-toast" id="mToast"></div>
+
+  <!-- Lucide-ikoner, fast version (ingen emoji-ikoner i appen) -->
+  <script src="https://unpkg.com/lucide@0.454.0/dist/umd/lucide.min.js"></script>
+  <script type="module" src="js/mobile-app.js"></script>
+</body>
+</html>

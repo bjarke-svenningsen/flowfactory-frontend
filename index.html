@@ -2,9 +2,28 @@
 <html lang="da">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>Log ind – SG Seest Gulvteknik Portal</title>
   <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+  <link rel="manifest" href="manifest.json" />
+  <meta name="theme-color" content="#2D3139" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="SG Seest" />
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+  <script>
+    // Installation (Android): vis prompten naar brugeren trykker paa knappen - vi opsluger IKKE eventet uden at bruge det
+    let deferredInstallPrompt = null;
+    window.addEventListener('beforeinstallprompt', function (e) { deferredInstallPrompt = e; });
+    window.promptPwaInstall = async function () {
+      if (!deferredInstallPrompt) return false;
+      deferredInstallPrompt.prompt();
+      await deferredInstallPrompt.userChoice;
+      deferredInstallPrompt = null;
+      return true;
+    };
+  </script>
   <link rel="stylesheet" href="css/login.css" />
   <link rel="stylesheet" href="css/tokens.css" />
 </head>
@@ -147,11 +166,18 @@
           msgEl.className = 'message success';
           
           // Auto-login
-          sessionStorage.setItem('token', result.token);
-          sessionStorage.setItem('currentUser', JSON.stringify(result.user));
+          {
+            const isMobile = window.matchMedia('(max-width: 700px)').matches || window.navigator.standalone === true;
+            if (isMobile) {
+              try { localStorage.setItem('token', result.token); } catch (e) { /* ignoreres */ }
+            }
+            sessionStorage.setItem('token', result.token);
+            sessionStorage.setItem('currentUser', JSON.stringify(result.user));
+          }
           
           setTimeout(() => {
-            window.location.href = 'dashboard.html';
+            const isMobile = window.matchMedia('(max-width: 700px)').matches || window.navigator.standalone === true;
+            window.location.href = isMobile ? 'mobile.html' : 'dashboard.html';
           }, 1500);
         }
       } catch (err) {
