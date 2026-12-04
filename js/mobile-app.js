@@ -6,7 +6,7 @@ import { queueCount, cacheClear } from './offline-queue.js';
 
 // Versionsangivelse - vises nederst i Min profil og logs i konsollen.
 // Husk at holde den i synk med CACHE_NAME i service-worker.js.
-export const APP_VERSION = '1.1-mobil (SW v197)';
+export const APP_VERSION = '1.1-mobil (SW v198)';
 try { console.log('SG Seest mobil-app v' + APP_VERSION); } catch (e) { /* ok */ }
 
 const $ = (id) => document.getElementById(id);
@@ -410,6 +410,13 @@ async function renderTid(orderId) {
   const matIds = await getMaterialIds();
   window.__matIds = matIds;
 
+  // Cachede sager til ordrenummer-vaelger (naar "Ordre" vaelges uden for en sag)
+  let sagOptions = [];
+  try {
+    const o = await cacheGet('mobile:orders');
+    if (Array.isArray(o)) sagOptions = o;
+  } catch (e) { /* ignoreres */ }
+
   // Sagens titel (hvis koblet til en sag)
   let sagLine = '';
   if (orderId) {
@@ -461,10 +468,8 @@ async function renderTid(orderId) {
 
   let scaleHtml = '';
   for (let h = SCALE_START; h <= SCALE_END; h++) {
-    scaleHtml += '<button class="m-tl-hour" style="top:calc(' + ((h - SCALE_START) * PX_PER_H) + 'px - 1px)" data-tidslot="' + h + '" aria-label="Registrer fra ' + h + ':00"><span>' + String(h).padStart(2, '0') + '</span></button>';
+    scaleHtml += '<div class="m-tl-hour" style="top:calc(' + ((h - SCALE_START) * PX_PER_H) + 'px - 1px)"><span>' + String(h).padStart(2, '0') + '</span></div>';
   }
-  // Usynligt klik-lag over hele tidslinjen, saadanet man kan trykke hvor som helst i det hvide
-  const tapLayerHtml = '<button class="m-tl-taplayer" data-tidtap="1" aria-label="Registrer tid"></button>';
   const blocksHtml = sorted.map(en =>
     '<button class="m-tl-block ' + blockCls(en) + '" style="top:' + topOf(en) + '%;height:calc(' + heightPct(en) + '% - 4px);left:calc(' + (en.__lane * 100 / laneCount) + '% + 3px);width:calc(' + (100 / laneCount) + '% - 6px)" data-tidenday="1">' +
       '<b>(' + esc(String(en.duration_hours)) + ')</b> ' + esc(en.start_time || '') + '-' + esc(en.end_time || '') + '<br>' + esc(blockLbl(en)) +
@@ -513,9 +518,15 @@ async function renderTid(orderId) {
       '<label class="m-label" for="mTidDate">Dato</label><input class="m-input" type="date" id="mTidDate" value="' + tidState.date + '">' +
       '<label class="m-label" for="mTidType">Type</label><select class="m-select" id="mTidType">' +
         TIME_TYPES.map(t => '<option value="' + t.key + '"' + (tidState.type === t.key ? ' selected' : '') + '>' + t.label + '</option>').join('') + '</select>' +
+      (tidState.type === 'order' && !tidState.orderId
+        ? '<label class="m-label" for="mTidOrder">Ordrenummer (vælg sagen)</label><select class="m-select" id="mTidOrder">' +
+          '<option value="">— vælg sag —</option>' +
+          sagOptions.map(o => '<option value="' + esc(String(o.id)) + '"' + (String(tidState.selOrderId) === String(o.id) ? ' selected' : '') + '>' + esc(String(o.order_number || o.id)) + (o.title ? ' – ' + esc(o.title) : '') + '</option>').join('') +
+          '</select>'
+        : '') +
       '<div style="display:flex;gap:10px">' +
-        '<div style="flex:1"><label class="m-label" for="mTidStart">Fra</label><input class="m-input" type="time" id="mTidStart" value="' + tidState.start + '"></div>' +
-        '<div style="flex:1"><label class="m-label" for="mTidEnd">Til</label><input class="m-input" type="time" id="mTidEnd" value="' + tidState.end + '"></div>' +
+        '<div style="flex:1"><label class="m-label" for="mTidStart">Fra (fx 07:30)</label><input class="m-input" type="text" id="mTidStart" inputmode="numeric" maxlength="5" placeholder="07:30" value="' + esc(tidState.start) + '"></div>' +
+        '<div style="flex:1"><label class="m-label" for="mTidEnd">Til (fx 15:00)</label><input class="m-input" type="text" id="mTidEnd" inputmode="numeric" maxlength="5" placeholder="15:00" value="' + esc(tidState.end) + '"></div>' +
       '</div>' +
       '<label class="m-label" for="mTidNotes">Bemærkning (valgfri)</label><textarea class="m-textarea" id="mTidNotes" rows="2"></textarea>' +
       '<button class="m-btn m-btn-block" id="mTidSave" style="margin-top:14px"><i data-lucide="check"></i>Gem registrering</button>' +
@@ -542,9 +553,10 @@ async function renderTid(orderId) {
     '</div>' +
     (tidState.date !== today ? '<button class="m-btn m-btn-secondary m-btn-block" data-tidday="' + today + '" style="margin-top:10px"><i data-lucide="calendar-check"></i>I dag</button>' : '') +
     '<div class="m-timeline" style="--pxh:' + PX_PER_H + 'px;height:' + ((SCALE_END - SCALE_START) * PX_PER_H) + 'px">' +
-      scaleHtml + tapLayerHtml + blocksHtml +
+      scaleHtml + blocksHtml +
     '</div>' +
-    '<p style="margin:10px 0 0;font-size:13px;color:var(--m-muted)">Tryk i det hvide for at registrere tid - eller swipe til forrige/næste dag.</p>' +
+    '<button class="m-btn m-btn-block" id="mTidOpen" style="margin-top:12px"><i data-lucide="plus"></i>Registrér tid</button>' +
+    '<p style="margin:10px 0 0;font-size:13px;color:var(--m-muted)">Swipe venstre/højre for at skifte dag.</p>' +
     '</div>' +
     formHtml +
     queueHtml;
@@ -554,7 +566,8 @@ async function renderTid(orderId) {
 document.addEventListener('change', (e) => {
   const map = { mTidDate: 'date', mTidStart: 'start', mTidEnd: 'end' };
   if (map[e.target.id]) tidState[map[e.target.id]] = e.target.value;
-  if (e.target.id === 'mTidType') tidState.type = e.target.value;
+  if (e.target.id === 'mTidType') { tidState.type = e.target.value; render(); }
+  if (e.target.id === 'mTidOrder') tidState.selOrderId = e.target.value;
 });
 document.addEventListener('click', async (e) => {
   const delBtn = e.target.closest && e.target.closest('[data-del-queue]');
@@ -576,25 +589,11 @@ document.addEventListener('click', async (e) => {
     render();
     return;
   }
-  const slotBtn = e.target.closest && e.target.closest('[data-tidslot]');
-  if (slotBtn) {
-    const h = Number(slotBtn.dataset.tidslot);
+  const openBtn = e.target.closest && e.target.closest('#mTidOpen');
+  if (openBtn) {
     tidState.dayOpen = true;
-    tidState.start = String(h).padStart(2, '0') + ':00';
-    tidState.end = String(Math.min(h + 1, 23)).padStart(2, '0') + ':00';
-    render();
-    return;
-  }
-  const tapLayer = e.target.closest && e.target.closest('[data-tidtap]');
-  if (tapLayer) {
-    // Beregn hvilken time der blev trykket paa ud fra y-positionen i tidslinjen
-    const tl = tapLayer.closest('.m-timeline');
-    const rect = tl.getBoundingClientRect();
-    const HOURS = 17; // 05-22
-    const h = Math.max(0, Math.min(HOURS - 1, Math.floor((e.clientY - rect.top) / (rect.height / HOURS)))) + 5;
-    tidState.dayOpen = true;
-    tidState.start = String(h).padStart(2, '0') + ':00';
-    tidState.end = String(Math.min(h + 1, 23)).padStart(2, '0') + ':00';
+    tidState.start = '07:00';
+    tidState.end = '16:00';
     render();
     return;
   }
@@ -625,16 +624,21 @@ async function saveTimeEntry() {
   tidState.date = date; tidState.start = start; tidState.end = end; tidState.notes = notes;
 
   if (!date || !start || !end) { toast('Udfyld dato, fra og til', true); return; }
+  const timeRe = /^([01]?\d|2[0-3]):[0-5]\d$/;
+  if (!timeRe.test(start) || !timeRe.test(end)) { toast('Skriv tid som HH:MM (fx 07:30 og 15:00)', true); return; }
   const hours = hoursBetween(start, end);
   if (hours <= 0) { toast('Sluttid skal være efter starttid', true); return; }
   if (hours > 16 && !confirm('Du registrerer ' + hours.toFixed(1) + ' timer. Er det korrekt?')) return;
 
   const typeDef = TIME_TYPES.find(t => t.key === tidState.type);
-  // Ordre kraever en valgt sag (Vaerksted/Overtid/Sygdom kan registreres uden)
+  // Ordre kraever en valgt sag: fra sagsskærmen (orderId) eller ordrenummer-vaelgeren
   if (typeDef.key === 'order' && !tidState.orderId) {
-    toast('Vælg først en sag under Overblik og tryk "Registrér tid på sagen"', true);
-    return;
+    const sel = $('mTidOrder');
+    const chosen = sel && sel.value ? Number(sel.value) : (tidState.selOrderId ? Number(tidState.selOrderId) : null);
+    if (!chosen) { toast('Vælg sag / ordrenummer i listen', true); return; }
+    tidState.selOrderId = chosen;
   }
+  const effectiveOrderId = tidState.orderId || (typeDef.key === 'order' && tidState.selOrderId ? Number(tidState.selOrderId) : null);
   const matId = (window.__matIds || {})[typeDef.matNum];
   if (!matId) { toast('Tidstypens materiale (' + typeDef.matNum + ') findes ikke – opret det under Materialer', true); return; }
 
@@ -651,7 +655,7 @@ async function saveTimeEntry() {
   }
 
   const payload = {
-    order_id: (typeDef.key === 'order' || typeDef.key === 'overtime') ? tidState.orderId : null,
+    order_id: (typeDef.key === 'order' || typeDef.key === 'overtime') ? effectiveOrderId : null,
     material_id: matId,
     date, start_time: start, end_time: end, notes,
     entry_type: typeDef.entryType,
