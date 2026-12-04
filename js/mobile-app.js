@@ -4,6 +4,11 @@
 import { Auth } from './api.js';
 import { queueCount, cacheClear } from './offline-queue.js';
 
+// Versionsangivelse - vises nederst i Min profil og logs i konsollen.
+// Husk at holde den i synk med CACHE_NAME i service-worker.js.
+export const APP_VERSION = '1.0-mobil (SW v192)';
+try { console.log('SG Seest mobil-app v' + APP_VERSION); } catch (e) { /* ok */ }
+
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export function refreshIcons() { if (window.lucide) window.lucide.createIcons(); }
@@ -247,6 +252,7 @@ export function openMenu() {
     { icon: 'user', label: 'Min profil', hash: '#/profil' },
     'sep',
     { icon: 'download', label: 'Installér app', action: installApp, hideIfUnavailable: true },
+    { icon: 'monitor', label: 'Vis fuld version', action: showFullVersion },
     { icon: 'log-out', label: 'Log ud', action: doLogout },
   ];
   menu.innerHTML = items.map((it, i) => {
@@ -269,6 +275,11 @@ export function openMenu() {
 function closeMenu() {
   $('mMenuOverlay').style.display = 'none';
   $('mMenu').style.display = 'none';
+}
+// "Vis fuld version": husk valget og ga til dashboard (virker til naeste login og direkte load)
+function showFullVersion() {
+  try { localStorage.setItem('visFuldVersion', '1'); } catch (e) { /* privat tilstand */ }
+  window.location.href = 'dashboard.html';
 }
 $('mMenuBtn').addEventListener('click', openMenu);
 $('mMenuOverlay').addEventListener('click', closeMenu);
@@ -724,6 +735,7 @@ async function renderProfil() {
     '<div style="color:var(--m-muted);font-size:14px;margin-top:2px">' + esc(user.email) + '</div>' +
     (user.position ? '<div style="color:var(--m-muted);font-size:14px">' + esc(user.position) + (user.department ? ' · ' + esc(user.department) : '') + '</div>' : '') +
     '</div>' +
+    '<div style="text-align:center;color:var(--m-muted);font-size:12px;margin:2px 0 10px">App v' + esc(APP_VERSION) + '</div>' +
     '<div class="m-card"><h2><i data-lucide="package"></i>Offline-kø</h2>' +
     '<p style="margin:0;font-size:15px">' + (queued > 0 ? queued + ' element(er) venter på at blive sendt. De sendes automatisk når der er internet.' : 'Køen er tom – alt er sendt.') + '</p></div>' +
     '<div class="m-card"><h2><i data-lucide="shield"></i>Sikkerhed</h2>' +

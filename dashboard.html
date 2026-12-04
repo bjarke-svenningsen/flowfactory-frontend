@@ -116,5 +116,23 @@
     <script type="module" src="js/materials.js"></script>
     <script type="module" src="js/time.js"></script>
     <script src="js/theme.js"></script>
+    <script>
+      // "Vis fuld version"-valg fra mobilappen: vis en lille knap der fjerner valget igen,
+      // sa telefonen gaar tilbage til mobile.html ved naeste login.
+      (function () {
+        var sat = false;
+        try { sat = localStorage.getItem('visFuldVersion') === '1'; } catch (e) { /* ok */ }
+        if (!sat) return;
+        var btn = document.createElement('button');
+        btn.textContent = 'Vis mobilversion';
+        btn.setAttribute('aria-label', 'Skift til mobilversion');
+        btn.style.cssText = 'position:fixed;bottom:12px;right:12px;z-index:9999;padding:6px 12px;border-radius:16px;border:1px solid #ccc;background:#fff;color:#333;font-size:12px;box-shadow:0 1px 4px rgba(0,0,0,.2);cursor:pointer';
+        btn.addEventListener('click', function () {
+          try { localStorage.removeItem('visFuldVersion'); } catch (e) { /* ok */ }
+          window.location.href = 'mobile.html';
+        });
+        document.body.appendChild(btn);
+      })();
+    </script>
 </body>
 </html>

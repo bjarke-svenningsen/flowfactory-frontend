@@ -13,7 +13,10 @@ function storeSession(user, token) {
     try { localStorage.setItem('token', token); } catch (e) { /* privat tilstand: falder tilbage */ }
     sessionStorage.setItem('token', token);
     sessionStorage.setItem('currentUser', JSON.stringify(user));
-    return 'mobile.html';
+    // "Vis fuld version"-valget fra mobilappen respekteres: ga til dashboard trods lille skærm
+    let fuldVersion = false;
+    try { fuldVersion = localStorage.getItem('visFuldVersion') === '1'; } catch (e) { /* ok */ }
+    return fuldVersion ? 'dashboard.html' : 'mobile.html';
   }
   sessionStorage.setItem('token', token);
   sessionStorage.setItem('currentUser', JSON.stringify(user)); // Must be 'currentUser' for dashboard.js

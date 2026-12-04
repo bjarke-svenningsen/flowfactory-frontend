@@ -177,7 +177,9 @@
           
           setTimeout(() => {
             const isMobile = window.matchMedia('(max-width: 700px)').matches || window.navigator.standalone === true;
-            window.location.href = isMobile ? 'mobile.html' : 'dashboard.html';
+            let fuldVersion = false;
+            try { fuldVersion = localStorage.getItem('visFuldVersion') === '1'; } catch (e) { /* ok */ }
+            window.location.href = (isMobile && !fuldVersion) ? 'mobile.html' : 'dashboard.html';
           }, 1500);
         }
       } catch (err) {
