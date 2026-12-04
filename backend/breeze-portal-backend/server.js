@@ -4818,7 +4818,12 @@ app.post('/api/time-entries', auth, async (req, res) => {
     }
     const entryType = VALID_ENTRY_TYPES.includes(entry_type) ? entry_type : 'order';
     if (entryType === 'order' && !order_id) {
-      return res.status(400).json({ error: 'Ordre-registrering kræver en valgt ordre' });
+      // Overtid (materiale 8001) maa registreres uden sag - fx overarbejde hjemmefra.
+      // Alt andet med entry_type 'order' kraever en valgt ordre.
+      const mat = await db.get('SELECT material_number FROM materials WHERE id = ?', [material_id]);
+      if (!mat || String(mat.material_number) !== '8001') {
+        return res.status(400).json({ error: 'Ordre-registrering kræver en valgt ordre' });
+      }
     }
     // Kun ordre-registreringer må pege på en ordre
     const finalOrderId = entryType === 'order' ? order_id : null;

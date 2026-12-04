@@ -6,7 +6,7 @@ import { queueCount, cacheClear } from './offline-queue.js';
 
 // Versionsangivelse - vises nederst i Min profil og logs i konsollen.
 // Husk at holde den i synk med CACHE_NAME i service-worker.js.
-export const APP_VERSION = '1.0-mobil (SW v192)';
+export const APP_VERSION = '1.1-mobil (SW v193)';
 try { console.log('SG Seest mobil-app v' + APP_VERSION); } catch (e) { /* ok */ }
 
 const $ = (id) => document.getElementById(id);
@@ -249,6 +249,7 @@ export function openMenu() {
   const menu = $('mMenu');
   const items = [
     { icon: 'layout-list', label: 'Overblik', hash: '#/overblik' },
+    { icon: 'clock', label: 'Min tid', hash: '#/tid' },
     { icon: 'user', label: 'Min profil', hash: '#/profil' },
     'sep',
     { icon: 'download', label: 'Installér app', action: installApp, hideIfUnavailable: true },
@@ -476,6 +477,11 @@ async function saveTimeEntry() {
   if (hours > 16 && !confirm('Du registrerer ' + hours.toFixed(1) + ' timer. Er det korrekt?')) return;
 
   const typeDef = TIME_TYPES.find(t => t.key === tidState.type);
+  // Ordre kraever en valgt sag (Vaerksted/Overtid/Sygdom kan registreres uden)
+  if (typeDef.key === 'order' && !tidState.orderId) {
+    toast('Vælg først en sag under Overblik og tryk "Registrér tid på sagen"', true);
+    return;
+  }
   const matId = (window.__matIds || {})[typeDef.matNum];
   if (!matId) { toast('Tidstypens materiale (' + typeDef.matNum + ') findes ikke – opret det under Materialer', true); return; }
 
@@ -595,7 +601,11 @@ async function renderSag(id) {
     '<div class="m-card"><h2><i data-lucide="folder"></i>Dokumenter</h2>' + docsHtml + '</div>' +
     '<button class="m-btn m-btn-block" id="mRegisterTime" data-order="' + o.id + '" style="margin-top:4px"><i data-lucide="clock"></i>Registrér tid på sagen</button>' +
     '<input type="file" id="mPhotoInput" accept="image/*" capture="environment" multiple style="display:none">' +
-    '<button class="m-btn m-btn-secondary m-btn-block" id="mUploadPhoto" style="margin-top:8px"><i data-lucide="camera"></i>Tilføj billede</button>' +
+    '<input type="file" id="mGalleryInput" accept="image/*" multiple style="display:none">' +
+    '<div style="display:flex;gap:10px;margin-top:8px">' +
+      '<button class="m-btn m-btn-secondary" id="mUploadPhoto" style="flex:1"><i data-lucide="camera"></i>Tag billede</button>' +
+      '<button class="m-btn m-btn-secondary" id="mUploadGallery" style="flex:1"><i data-lucide="image-plus"></i>Vælg fra galleri</button>' +
+    '</div>' +
     '<div id="mUploadStatus" style="margin-top:8px;font-size:13px;color:var(--m-muted);display:none"></div>';
 }
 
@@ -619,8 +629,15 @@ async function downscaleImage(file) {
 }
 
 document.addEventListener('click', async (e) => {
-  if (e.target.closest && e.target.closest('#mUploadPhoto')) {
+  const photoBtn = e.target.closest && e.target.closest('#mUploadPhoto');
+  if (photoBtn) {
     const input = $('mPhotoInput');
+    if (input) input.click();
+    return;
+  }
+  const galleryBtn = e.target.closest && e.target.closest('#mUploadGallery');
+  if (galleryBtn) {
+    const input = $('mGalleryInput');
     if (input) input.click();
     return;
   }
@@ -628,7 +645,7 @@ document.addEventListener('click', async (e) => {
 });
 
 document.addEventListener('change', async (e) => {
-  if (e.target.id !== 'mPhotoInput' || !e.target.files || !e.target.files.length) return;
+  if ((e.target.id !== 'mPhotoInput' && e.target.id !== 'mGalleryInput') || !e.target.files || !e.target.files.length) return;
   const orderId = (parseHash().name === 'sag') ? Number(parseHash().param) : (sagData && sagData.order ? sagData.order.id : null);
   if (!orderId) return;
   const statusEl = $('mUploadStatus');
