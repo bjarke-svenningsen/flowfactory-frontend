@@ -4740,7 +4740,19 @@ app.get('/api/time-entries', auth, async (req, res) => {
 // Create time entry
 app.post('/api/time-entries', auth, async (req, res) => {
   try {
-    const { order_id, material_id, date, start_time, end_time, notes, entry_type } = req.body;
+    const { order_id, material_id, date, start_time, end_time, notes, entry_type, client_id } = req.body;
+
+    // Idempotens til mobil offline-koen: samme client_id returnerer den ALLEREDE
+    // oprettede registrering (ingen dubletter, uploadet atomart).
+    if (client_id) {
+      try {
+        await db.run('ALTER TABLE time_entries ADD COLUMN client_id TEXT');
+      } catch (e) { /* kolonnen findes allerede */ }
+      const existing = await db.get('SELECT * FROM time_entries WHERE client_id = ?', [client_id]);
+      if (existing) {
+        return res.json({ ...existing, duplicate: true });
+      }
+    }
 
     if (!material_id || !date || !start_time || !end_time) {
       return res.status(400).json({ error: 'Missing required fields' });
@@ -4801,12 +4813,17 @@ app.post('/api/time-entries', auth, async (req, res) => {
     let result;
     try {
       result = await db.run(`
-        INSERT INTO time_entries (user_id, order_id, material_id, date, start_time, end_time, duration_hours, notes, entry_type)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `, [req.user.id, finalOrderId, material_id, date, start_time, end_time, durationHours, notes || null, entryType]);
+        INSERT INTO time_entries (user_id, order_id, material_id, date, start_time, end_time, duration_hours, notes, entry_type, client_id)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `, [req.user.id, finalOrderId, material_id, date, start_time, end_time, durationHours, notes || null, entryType, client_id || null]);
       
       console.log('INSERT result:', JSON.stringify(result));
     } catch (insertError) {
+      // Unik client_id: en anden enhed/allerede-koert upload har oprettet den - idempotent svar
+      if (client_id && /UNIQUE/i.test(String(insertError.message))) {
+        const dup = await db.get('SELECT * FROM time_entries WHERE client_id = ?', [client_id]);
+        if (dup) return res.json({ ...dup, duplicate: true });
+      }
       console.error('INSERT failed:', insertError);
       return res.status(500).json({ error: 'Failed to insert time entry: ' + insertError.message });
     }

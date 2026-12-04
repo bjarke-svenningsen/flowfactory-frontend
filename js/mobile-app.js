@@ -36,7 +36,7 @@ export function toast(msg, isError) {
 export const views = {
   overblik: { title: 'SG Seest', render: renderOverblik },
   sag: { title: 'Sag', render: renderSag },
-  tid: { title: 'Registrér tid', render: async () => '<div class="m-spinner"></div>' }, // udfyldes i Del 4
+  tid: { title: 'Registrér tid', render: renderTid },
   profil: { title: 'Min profil', render: renderProfil },
 };
 export function registerView(name, def) { views[name] = def; }
@@ -327,6 +327,206 @@ export async function doLogout() {
   location.hash = '';
   showLogin();
 }
+
+// ---------- Registrér tid (med offline-ko) ----------
+import { queueAdd, queueList, queueRemove, cacheGet as qCacheGet, cachePut as qCachePut } from './offline-queue.js';
+import { processQueue } from './mobile-sync.js';
+
+// Tidstyper = eksisterende materiale-numre (samme som desktop Min Tid)
+const TIME_TYPES = [
+  { key: 'order', label: 'Ordre', matNum: '8000', entryType: 'order', cls: 'order' },
+  { key: 'workshop', label: 'Værksted', matNum: '8000', entryType: 'workshop', cls: 'workshop' },
+  { key: 'overtime', label: 'Overtid', matNum: '8001', entryType: 'order', cls: 'overtime' },
+  { key: 'sick', label: 'Sygdom', matNum: '1', entryType: 'sick', cls: 'sick' },
+];
+
+function todayStr() {
+  const d = new Date();
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+function hoursBetween(start, end) {
+  const [sh, sm] = start.split(':').map(Number);
+  const [eh, em] = end.split(':').map(Number);
+  return (eh * 60 + em - sh * 60 - sm) / 60;
+}
+async function getMaterialIds() {
+  let materials = null;
+  try {
+    const res = await fetch('/api/materials', { headers: { Authorization: 'Bearer ' + getToken() } });
+    if (res.ok) {
+      materials = await res.json();
+      try { await qCachePut('mobile:materials', materials); } catch (e) { /* ok */ }
+    }
+  } catch (e) { /* offline */ }
+  if (!materials) {
+    try { materials = await qCacheGet('mobile:materials'); } catch (e) { /* ignoreres */ }
+  }
+  const byNum = {};
+  (materials || []).forEach(m => { byNum[String(m.material_number)] = m.id; });
+  return byNum;
+}
+
+let tidState = { orderId: null, type: 'order', date: todayStr(), start: '07:00', end: '16:00', notes: '' };
+
+async function renderTid(orderId) {
+  tidState.orderId = orderId || null;
+  const matIds = await getMaterialIds();
+  window.__matIds = matIds;
+
+  // Sagens titel (hvis koblet til en sag)
+  let sagLine = '';
+  if (orderId) {
+    try {
+      const cached = await cacheGet('mobile:order:' + orderId);
+      if (cached && cached.order) sagLine = 'Sag ' + cached.order.order_number + ' · ' + cached.order.title;
+    } catch (e) { /* ignoreres */ }
+  }
+
+  // Eksisterende registreringer for dagen (til overlap-advarsel) - egne entries
+  let existingToday = [];
+  try {
+    const res = await fetch('/api/time-entries?start_date=' + tidState.date + '&end_date=' + tidState.date, { headers: { Authorization: 'Bearer ' + getToken() } });
+    if (res.ok) existingToday = await res.json();
+  } catch (e) { /* offline: ingen overlap-tjek */ }
+
+  // Ko-status
+  let queued = [];
+  try { queued = await queueList(); } catch (e) { /* ignoreres */ }
+  const queueHtml = queued.length
+    ? '<div class="m-card"><h2><i data-lucide="cloud-upload"></i>Venter på at blive sendt (' + queued.length + ')</h2>' +
+      queued.map(it => {
+        const p = it.payload || {};
+        const tDef = TIME_TYPES.find(t => t.key === p.entry_type) || {};
+        const label = it.kind === 'photo' ? 'Billede' : (tDef.label || p.entry_type);
+        const cls = it.kind === 'photo' ? 'workshop' : (tDef.cls || 'order');
+        const status = it.status === 'error' ? '<span style="color:var(--m-danger);font-size:13px">' + esc(it.error || 'Fejl') + '</span>' : '<span style="color:var(--m-muted);font-size:13px">Venter…</span>';
+        return '<div class="m-entry-row"><span class="m-entry-type ' + cls + '">' + esc(label) + '</span>' +
+          '<span class="m-entry-meta">' + esc(p.date || '') + (p.start_time ? ' ' + esc(p.start_time) + '–' + esc(p.end_time) : '') + '<br>' + status + '</span>' +
+          '<button class="m-header-btn" data-del-queue="' + it.id + '" style="color:var(--m-muted)" aria-label="Slet fra kø"><i data-lucide="trash-2"></i></button></div>';
+      }).join('') + '</div>'
+    : '';
+
+  const orderLabel = tidState.orderId ? (sagLine || 'Sag #' + tidState.orderId) : 'Ingen sag valgt (Værksted/Overtid/Sygdom)';
+  return '<div class="m-card"><h2><i data-lucide="clock"></i>Ny registrering</h2>' +
+    '<div class="m-addr-label">Sag</div><div class="m-addr" style="margin-bottom:4px">' + esc(orderLabel) + '</div>' +
+    '<label class="m-label" for="mTidDate">Dato</label><input class="m-input" type="date" id="mTidDate" value="' + tidState.date + '">' +
+    '<label class="m-label" for="mTidType">Type</label><select class="m-select" id="mTidType">' +
+      TIME_TYPES.map(t => '<option value="' + t.key + '"' + (tidState.type === t.key ? ' selected' : '') + '>' + t.label + '</option>').join('') + '</select>' +
+    '<div style="display:flex;gap:10px">' +
+      '<div style="flex:1"><label class="m-label" for="mTidStart">Fra</label><input class="m-input" type="time" id="mTidStart" value="' + tidState.start + '"></div>' +
+      '<div style="flex:1"><label class="m-label" for="mTidEnd">Til</label><input class="m-input" type="time" id="mTidEnd" value="' + tidState.end + '"></div>' +
+    '</div>' +
+    '<label class="m-label" for="mTidNotes">Bemærkning (valgfri)</label><textarea class="m-textarea" id="mTidNotes" rows="2"></textarea>' +
+    '<button class="m-btn m-btn-block" id="mTidSave" style="margin-top:14px"><i data-lucide="check"></i>Gem registrering</button>' +
+    (tidState.orderId ? '<button class="m-btn m-btn-secondary m-btn-block" id="mTidGoSag" style="margin-top:8px"><i data-lucide="undo-2"></i>Tilbage til sagen</button>' : '') +
+    '</div>' +
+    queueHtml +
+    (existingToday.length ? '<div class="m-card"><h2><i data-lucide="list"></i>Registreret i dag</h2>' +
+      existingToday.map(en => {
+        const cls = en.entry_type === 'sick' ? 'sick' : en.entry_type === 'workshop' ? 'workshop' : ((String(en.material_number) === '8001') ? 'overtime' : 'order');
+        const lbl = en.entry_type === 'sick' ? 'Sygdom' : en.entry_type === 'workshop' ? 'Værksted' : (String(en.material_number) === '8001' ? 'Overtid' : 'Ordre');
+        return '<div class="m-entry-row"><span class="m-entry-type ' + cls + '">' + lbl + '</span>' +
+          '<span class="m-entry-meta">' + esc(en.start_time || '') + '–' + esc(en.end_time || '') + '</span><span class="m-entry-hours">' + esc(String(en.duration_hours)) + ' t</span></div>';
+      }).join('') + '</div>' : '');
+}
+
+// Tid: form-state + gem (delegeret handlers)
+document.addEventListener('change', (e) => {
+  const map = { mTidDate: 'date', mTidStart: 'start', mTidEnd: 'end' };
+  if (map[e.target.id]) tidState[map[e.target.id]] = e.target.value;
+  if (e.target.id === 'mTidType') tidState.type = e.target.value;
+});
+document.addEventListener('click', async (e) => {
+  const delBtn = e.target.closest && e.target.closest('[data-del-queue]');
+  if (delBtn) {
+    await queueRemove(Number(delBtn.dataset.delQueue));
+    render();
+    return;
+  }
+  if (e.target.closest && e.target.closest('#mTidGoSag')) {
+    navigate('#/sag/' + tidState.orderId);
+    return;
+  }
+  if (!e.target.closest || !e.target.closest('#mTidSave')) return;
+  await saveTimeEntry();
+});
+
+async function saveTimeEntry() {
+  const date = $('mTidDate') ? $('mTidDate').value : tidState.date;
+  const start = $('mTidStart') ? $('mTidStart').value : tidState.start;
+  const end = $('mTidEnd') ? $('mTidEnd').value : tidState.end;
+  const notesEl = $('mTidNotes');
+  const notes = notesEl ? notesEl.value : '';
+  tidState.date = date; tidState.start = start; tidState.end = end; tidState.notes = notes;
+
+  if (!date || !start || !end) { toast('Udfyld dato, fra og til', true); return; }
+  const hours = hoursBetween(start, end);
+  if (hours <= 0) { toast('Sluttid skal være efter starttid', true); return; }
+  if (hours > 16 && !confirm('Du registrerer ' + hours.toFixed(1) + ' timer. Er det korrekt?')) return;
+
+  const typeDef = TIME_TYPES.find(t => t.key === tidState.type);
+  const matId = (window.__matIds || {})[typeDef.matNum];
+  if (!matId) { toast('Tidstypens materiale (' + typeDef.matNum + ') findes ikke – opret det under Materialer', true); return; }
+
+  // Overlap-advarsel (kun online)
+  if (navigator.onLine) {
+    try {
+      const res = await fetch('/api/time-entries?start_date=' + date + '&end_date=' + date, { headers: { Authorization: 'Bearer ' + getToken() } });
+      if (res.ok) {
+        const entries = await res.json();
+        const overlap = entries.some(en => hoursBetween(start, en.end_time) > 0 && hoursBetween(en.start_time, end) > 0);
+        if (overlap && !confirm('Registreringen overlapper med en anden registrering samme dag. Gem alligevel?')) return;
+      }
+    } catch (err) { /* offline: ingen overlap-tjek */ }
+  }
+
+  const payload = {
+    order_id: (typeDef.key === 'order' || typeDef.key === 'overtime') ? tidState.orderId : null,
+    material_id: matId,
+    date, start_time: start, end_time: end, notes,
+    entry_type: typeDef.entryType,
+  };
+  const clientId = 't-' + Date.now() + '-' + Math.random().toString(36).slice(2, 10);
+
+  if (navigator.onLine) {
+    try {
+      const res = await fetch('/api/time-entries', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + getToken() },
+        body: JSON.stringify({ ...payload, client_id: clientId }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Kunne ikke gemme');
+      toast(data.duplicate ? 'Allerede registreret' : 'Registrering gemt');
+      tidState.notes = '';
+      render();
+      return;
+    } catch (err) {
+      if (err.status === 401) { onUnauthorized(); return; }
+      if (err.status && err.status < 500 && err.status !== 503) {
+        toast(err.message, true);
+        return;
+      }
+      // net/503: laeg i koen i stedet (fortsaetter nedenfor)
+    }
+  }
+
+  // Offline (eller net fejlede): laeg i koen
+  try {
+    await queueAdd({ kind: 'time', orderId: tidState.orderId, clientId, payload, blobBytes: 0, status: 'pending', createdAt: Date.now() });
+    toast('Gemt offline – sendes automatisk når der er internet');
+    tidState.notes = '';
+    render();
+  } catch (err) {
+    toast(err.message, true);
+  }
+}
+
+// Ko-opdateringer: genrender tid/profil naar noget er sendt
+document.addEventListener('queue-updated', () => {
+  const { name } = parseHash();
+  if (name === 'tid' || name === 'profil') render();
+});
 
 // ---------- Sagen ----------
 let sagData = null;
