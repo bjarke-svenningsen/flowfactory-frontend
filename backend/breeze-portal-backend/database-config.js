@@ -30,7 +30,6 @@ if (isProduction) {
     }
   });
   console.log('✅ PostgreSQL connection pool created');
-  console.log('🔗 Connecting to:', DATABASE_URL.substring(0, 30) + '...');
 }
 
 // SQLite database (for development / Render with persistent disk)

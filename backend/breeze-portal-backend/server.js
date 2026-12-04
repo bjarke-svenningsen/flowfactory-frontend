@@ -23,7 +23,14 @@ const app = express();
 const httpServer = createServer(app);
 
 const PORT = process.env.PORT || 4000;
-const JWT_SECRET = process.env.JWT_SECRET || 'dev-secret-change-me';
+if (!process.env.JWT_SECRET) {
+  console.error('FATAL: JWT_SECRET er ikke sat i miljoet (Render -> Environment). Serveren starter ikke.');
+  process.exit(1);
+}
+if (process.env.JWT_SECRET.length < 32) {
+  console.warn('ADVARSEL: JWT_SECRET er kortere end 32 tegn. Saet en laengere noegle i Render -> Environment.');
+}
+const JWT_SECRET = process.env.JWT_SECRET;
 
 // Globalt sikkerhedsnet: en ukontrolleret async-fejl maal ALDRIG nedtage hele portalen.
 // Logges tydeligt saa fejlen kan rettes, men processen overlever (tidligere: crash -> 502 paa alt).
