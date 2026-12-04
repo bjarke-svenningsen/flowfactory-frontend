@@ -376,7 +376,14 @@ const upload = multer({
   storage: storage,
   limits: { fileSize: 100 * 1024 * 1024 }, // 100MB max
   fileFilter: (req, file, cb) => {
-    // Allow all file types
+    // Sikkerhed: afvis farlige filtyper - ogsaa hvis de er omdoebt (indholdstjek paa mimetype + endelse).
+    // Omdoebrt .html/.exe afvises via begge tjek (mimetype + original endelse).
+    const badExt = /\.(html?|htm|exe|js|mjs|php|bat|cmd|ps1|sh|msi|vbs|jar|dll)$/i;
+    const badMime = /^(text\/html|application\/x-msdownload|application\/x-executable|application\/javascript|text\/javascript|application\/x-php|application\/x-bat|application\/x-sh)/i;
+    const origName = String(file.originalname || '');
+    if (badExt.test(origName) || badMime.test(file.mimetype || '')) {
+      return cb(new Error('Denne filtype er ikke tilladt'));
+    }
     cb(null, true);
   }
 });
@@ -4207,14 +4214,47 @@ app.get('/api/orders/:orderId/documents', auth, async (req, res) => {
 });
 
 // Upload document to order
-app.post('/api/orders/:orderId/documents', auth, upload.single('file'), async (req, res) => {
+// v191 (mobil): idempotent via client_id, montorer maa kun uploade til sager de maa se
+// (igangvaerende), intern rate-limit, og DB-fejl efter R2-upload sletter R2-objektet
+// igen (ingen fil uden DB-raekke).
+app.post('/api/orders/:orderId/documents', auth, (req, res, next) => {
+  upload.single('file')(req, res, (err) => {
+    if (err) return res.status(400).json({ error: err.message || 'Fil afvist' });
+    next();
+  });
+}, async (req, res) => {
   const orderId = Number(req.params.orderId);
-  
+
   if (!req.file) {
     return res.status(400).json({ error: 'No file uploaded' });
   }
-  
-  const { document_type } = req.body;
+
+  // Intern rate-limit (mobil kan uploade flere billeder i burst): max 40/min pr. bruger
+  if (rateLimit('doc-upload:' + req.user.id, 40)) {
+    try { if (req.file.path && fs.existsSync(req.file.path)) fs.unlinkSync(req.file.path); } catch (e) { /* ok */ }
+    return res.status(429).json({ error: 'For mange uploads i kort tid - prøv igen om et øjeblik' });
+  }
+
+  const { document_type, client_id } = req.body;
+
+  // Idempotens (mobil offline-koen): samme client_id returnerer den eksisterende raekke
+  if (client_id) {
+    try { await db.run('ALTER TABLE order_documents ADD COLUMN client_id TEXT'); } catch (e) { /* findes */ }
+    const existing = await db.get('SELECT * FROM order_documents WHERE client_id = ?', [client_id]);
+    if (existing) {
+      try { if (req.file.path && fs.existsSync(req.file.path)) fs.unlinkSync(req.file.path); } catch (e) { /* ok */ }
+      return res.json({ ...existing, duplicate: true });
+    }
+  }
+
+  // Montoer maa kun uploade til IGANGVAERENDE sager (samme regel som laesning)
+  if (isMontor(req)) {
+    const order = await db.get('SELECT id, status, order_stage, is_extra_work, parent_order_id FROM quotes WHERE id = ?', [orderId]);
+    if (!order || !isInProgressOrder(order)) {
+      try { if (req.file.path && fs.existsSync(req.file.path)) fs.unlinkSync(req.file.path); } catch (e) { /* ok */ }
+      return res.status(403).json({ error: 'Adgang nægtet - du kan kun tilføje billeder til igangværende sager' });
+    }
+  }
 
   // v106.6g: synlighed - 'admin' kan KUN vaelges af ledelsen; montorer uploader altid 'all'
   const visibility = (req.user.is_admin && req.body.visibility === 'admin') ? 'admin' : 'all';
@@ -4222,10 +4262,23 @@ app.post('/api/orders/:orderId/documents', auth, upload.single('file'), async (r
   // Upload til R2 hvis aktiveret - ellers disk som hidtil
   const storage = await maybeStoreInR2(req.file, 'orders');
 
-  const info = await db.run(`
-    INSERT INTO order_documents (order_id, filename, original_name, file_path, file_size, document_type, uploaded_by, storage_provider, storage_key, visibility)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `, [orderId, req.file.filename, req.file.originalname, `/uploads/${req.file.filename}`, req.file.size, document_type || 'general', req.user.id, storage.storage_provider, storage.storage_key, visibility]);
+  let info;
+  try {
+    info = await db.run(`
+      INSERT INTO order_documents (order_id, filename, original_name, file_path, file_size, document_type, uploaded_by, storage_provider, storage_key, visibility${client_id ? ', client_id' : ''})
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?${client_id ? ', ?' : ''})
+    `, client_id
+      ? [orderId, req.file.filename, req.file.originalname, `/uploads/${req.file.filename}`, req.file.size, document_type || 'general', req.user.id, storage.storage_provider, storage.storage_key, visibility, client_id]
+      : [orderId, req.file.filename, req.file.originalname, `/uploads/${req.file.filename}`, req.file.size, document_type || 'general', req.user.id, storage.storage_provider, storage.storage_key, visibility]);
+  } catch (dbErr) {
+    // Atomaritet: DB-insert fejlede efter R2-upload -> slet objektet igen, ingen fil uden DB-raekke
+    if (storage.storage_provider === 'r2' && storage.storage_key) {
+      try { await r2Delete(storage.storage_key); } catch (e) { console.error('R2-cleanup efter DB-fejl fejlede:', e.message); }
+    } else {
+      try { if (req.file.path && fs.existsSync(req.file.path)) fs.unlinkSync(req.file.path); } catch (e) { /* ok */ }
+    }
+    throw dbErr;
+  }
   
   // Log activity
   await db.run(`

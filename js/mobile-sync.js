@@ -71,7 +71,25 @@ async function sendTimeEntry(item) {
   throw err;
 }
 
-// Fotos sendes i Del 5 (upload + DB-raekke atomart)
+// Foto: FormData-upload med token. 5xx/net -> false (proev igen), 4xx -> throw.
+// Serveren er idempotent paa client_id, saa gentagne forsoeg giver ingen dubletter.
 async function sendPhoto(item) {
-  return false;
+  const p = item.payload;
+  const blob = item.blob; // Blob laaes fra IndexedDB (offline-queue gemmer Blobs)
+  if (!blob) throw new Error('Billedet mangler i offline-lageret');
+  const fd = new FormData();
+  fd.append('file', blob, p.filename || 'billede.jpg');
+  fd.append('document_type', 'photo');
+  fd.append('client_id', item.clientId);
+  const res = await fetch('/api/orders/' + p.orderId + '/documents', {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + getToken() },
+    body: fd,
+  });
+  if (res.ok) return true; // (duplicate:true ryddes ogsaa fra koen)
+  if (res.status >= 500 || res.status === 503) return false;
+  const data = await res.json().catch(() => ({}));
+  const err = new Error(data.error || 'Afvoist af serveren');
+  err.status = res.status;
+  throw err;
 }

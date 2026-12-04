@@ -583,8 +583,93 @@ async function renderSag(id) {
     '<div class="m-card"><h2><i data-lucide="image"></i>Billeder</h2>' + photosHtml + '</div>' +
     '<div class="m-card"><h2><i data-lucide="folder"></i>Dokumenter</h2>' + docsHtml + '</div>' +
     '<button class="m-btn m-btn-block" id="mRegisterTime" data-order="' + o.id + '" style="margin-top:4px"><i data-lucide="clock"></i>Registrér tid på sagen</button>' +
-    '<!-- Upload-knap tilfoejes i Del 5 -->';
+    '<input type="file" id="mPhotoInput" accept="image/*" capture="environment" multiple style="display:none">' +
+    '<button class="m-btn m-btn-secondary m-btn-block" id="mUploadPhoto" style="margin-top:8px"><i data-lucide="camera"></i>Tilføj billede</button>' +
+    '<div id="mUploadStatus" style="margin-top:8px;font-size:13px;color:var(--m-muted);display:none"></div>';
 }
+
+// Foto-upload: formindskes til max 1600px / JPEG 0.8 foer sending eller ko-laeggning.
+// HEIC (iPhone) kan ikke dekodes af canvas - gives en klar fejlbesked.
+async function downscaleImage(file) {
+  const isHeic = /\.hei[cf]$/i.test(file.name || '') || /hei[cf]/i.test(file.type || '');
+  if (isHeic) throw new Error('iPhone-billeder i HEIC-format kan ikke uploades her. Indstillinger → Kamera → Formater → "Mest kompatible", eller del billedet som JPEG.');
+  if (!file.type || !file.type.startsWith('image/')) throw new Error('Kun billeder kan uploades');
+  const bitmap = await createImageBitmap(file);
+  const scale = Math.min(1, 1600 / Math.max(bitmap.width, bitmap.height));
+  const w = Math.max(1, Math.round(bitmap.width * scale));
+  const h = Math.max(1, Math.round(bitmap.height * scale));
+  const canvas = document.createElement('canvas');
+  canvas.width = w; canvas.height = h;
+  canvas.getContext('2d').drawImage(bitmap, 0, 0, w, h);
+  bitmap.close();
+  const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.8));
+  if (!blob) throw new Error('Kunne ikke behandle billedet');
+  return blob;
+}
+
+document.addEventListener('click', async (e) => {
+  if (e.target.closest && e.target.closest('#mUploadPhoto')) {
+    const input = $('mPhotoInput');
+    if (input) input.click();
+    return;
+  }
+  if (e.target.closest && e.target.closest('#mRegisterTime')) { /* haandteres af eerste listener */ }
+});
+
+document.addEventListener('change', async (e) => {
+  if (e.target.id !== 'mPhotoInput' || !e.target.files || !e.target.files.length) return;
+  const orderId = (parseHash().name === 'sag') ? Number(parseHash().param) : (sagData && sagData.order ? sagData.order.id : null);
+  if (!orderId) return;
+  const statusEl = $('mUploadStatus');
+  const show = (msg, bad) => {
+    if (!statusEl) { toast(msg, bad); return; }
+    statusEl.style.display = 'block';
+    statusEl.style.color = bad ? 'var(--m-danger)' : 'var(--m-muted)';
+    statusEl.textContent = msg;
+  };
+  let queuedCount = 0, sentCount = 0, failMsg = null;
+  for (const file of Array.from(e.target.files)) {
+    let blob;
+    try { blob = await downscaleImage(file); }
+    catch (err) { failMsg = err.message; continue; }
+    const clientId = 'p-' + Date.now() + '-' + Math.random().toString(36).slice(2, 10);
+    const payload = { orderId, filename: 'billede-' + clientId.slice(2, 12) + '.jpg' };
+    if (navigator.onLine) {
+      try {
+        const fd = new FormData();
+        fd.append('file', blob, payload.filename);
+        fd.append('document_type', 'photo');
+        fd.append('client_id', clientId);
+        const res = await fetch('/api/orders/' + orderId + '/documents', {
+          method: 'POST',
+          headers: { Authorization: 'Bearer ' + getToken() },
+          body: fd,
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || 'Upload fejlede');
+        sentCount++;
+        continue;
+      } catch (err) {
+        if (err.status === 401) { onUnauthorized(); return; }
+        if (err.status && err.status < 500 && err.status !== 503) { failMsg = err.message; continue; }
+        // net/503: falder gennem til koen
+      }
+    }
+    try {
+      await queueAdd({ kind: 'photo', orderId, clientId, payload, blob, blobBytes: blob.size, status: 'pending', createdAt: Date.now() });
+      queuedCount++;
+    } catch (err) {
+      failMsg = err.message;
+    }
+  }
+  e.target.value = '';
+  const parts = [];
+  if (sentCount) parts.push(sentCount + ' uploadet');
+  if (queuedCount) parts.push(queuedCount + ' gemt offline');
+  if (failMsg) show(failMsg, true);
+  else if (parts.length) show(parts.join(' · '));
+  if (sentCount || queuedCount) render();
+});
 
 // Klik: dokument/billede aabnes via auth-fetch (token i header), tid-knap gaar til tid-view
 document.addEventListener('click', async (e) => {
