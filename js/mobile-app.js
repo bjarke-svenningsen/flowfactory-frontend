@@ -6,7 +6,7 @@ import { queueCount, cacheClear } from './offline-queue.js';
 
 // Versionsangivelse - vises nederst i Min profil og logs i konsollen.
 // Husk at holde den i synk med CACHE_NAME i service-worker.js.
-export const APP_VERSION = '1.1-mobil (SW v195)';
+export const APP_VERSION = '1.1-mobil (SW v196)';
 try { console.log('SG Seest mobil-app v' + APP_VERSION); } catch (e) { /* ok */ }
 
 const $ = (id) => document.getElementById(id);
@@ -870,6 +870,57 @@ window.__photoFallback = async function (imgEl, orderId, docId) {
     imgEl.parentNode.style.display = 'none';
   }
 };
+
+// Pull-to-refresh: traek ned med fingeren i toppen for at opdatere
+(function () {
+  let startY = 0, pulling = false, dist = 0;
+  const THRESHOLD = 80;
+  let el = document.getElementById('mPullRefresh');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'mPullRefresh';
+    el.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 15.3-6.4L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-15.3 6.4L3 16"/><path d="M3 21v-5h5"/></svg>';
+    document.body.appendChild(el);
+  }
+  const scrollRoot = () => window.scrollY || document.documentElement.scrollTop || 0;
+  document.addEventListener('touchstart', (e) => {
+    if (scrollRoot() > 0) { pulling = false; return; }
+    startY = e.touches[0].clientY;
+    pulling = true;
+    dist = 0;
+  }, { passive: true });
+  document.addEventListener('touchmove', (e) => {
+    if (!pulling) return;
+    dist = e.touches[0].clientY - startY;
+    if (dist <= 0) { el.classList.remove('visible', 'ready'); return; }
+    if (scrollRoot() > 0) { pulling = false; el.classList.remove('visible', 'ready'); return; }
+    const shown = Math.min(dist * 0.5, THRESHOLD);
+    el.style.transform = 'translateY(' + shown + 'px)';
+    el.classList.add('visible');
+    el.classList.toggle('ready', dist >= THRESHOLD);
+  }, { passive: true });
+  document.addEventListener('touchend', async () => {
+    if (!pulling) return;
+    pulling = false;
+    const ready = dist >= THRESHOLD;
+    el.classList.remove('ready');
+    if (ready) {
+      el.classList.add('spinning');
+      el.style.transform = 'translateY(56px)';
+      try { await processQueue(); } catch (err) { /* koen proever igen senere */ }
+      await render();
+      toast('Opdateret');
+      setTimeout(() => {
+        el.classList.remove('visible', 'spinning');
+        el.style.transform = '';
+      }, 600);
+    } else {
+      el.classList.remove('visible');
+      el.style.transform = '';
+    }
+  });
+})();
+
 
 // ---------- Min profil ----------
 async function renderProfil() {
