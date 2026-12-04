@@ -35,7 +35,7 @@ export function toast(msg, isError) {
 // ---------- Routing ----------
 export const views = {
   overblik: { title: 'SG Seest', render: renderOverblik },
-  sag: { title: 'Sag', render: async () => '<div class="m-spinner"></div>' }, // udfyldes i Del 3
+  sag: { title: 'Sag', render: renderSag },
   tid: { title: 'Registrér tid', render: async () => '<div class="m-spinner"></div>' }, // udfyldes i Del 4
   profil: { title: 'Min profil', render: renderProfil },
 };
@@ -327,6 +327,98 @@ export async function doLogout() {
   location.hash = '';
   showLogin();
 }
+
+// ---------- Sagen ----------
+let sagData = null;
+
+async function renderSag(id) {
+  let data = null;
+  let fromCache = false;
+  try {
+    data = await mobileApi('/api/mobile/orders/' + id);
+    sagData = data;
+    try { await cachePut('mobile:order:' + id, data); } catch (e) { /* ok */ }
+  } catch (err) {
+    if (err.status === 401) { onUnauthorized(); return '<div class="m-spinner"></div>'; }
+    if (err.status && err.status !== 503) return '<div class="m-empty">' + esc(err.message) + '</div>';
+    try { data = await cacheGet('mobile:order:' + id); } catch (e) { /* ignoreres */ }
+    fromCache = !!data;
+    if (!data) return '<div class="m-empty">Ingen internetforbindelse og sagen er ikke gemt offline endnu.</div>';
+  }
+  const o = data.order;
+  const addr = [o.order_address, [o.order_postal_code, o.order_city].filter(Boolean).join(' ')].filter(Boolean).join(', ');
+  const mapUrl = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+    ? 'https://maps.apple.com/?q=' + encodeURIComponent(addr)                                   // iOS: Apple Kort
+    : 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(addr);             // Android/others: Google Maps
+  const tel = data.contact && data.contact.contact_phone
+    ? 'tel:' + String(data.contact.contact_phone).replace(/[\s()\-.]/g, '')
+    : null;
+
+  const photosHtml = data.photos.length
+    ? '<div class="m-photos">' + data.photos.map(p =>
+        '<button class="m-photo" data-doc="' + p.id + '" data-order="' + o.id + '" aria-label="' + esc(p.original_name) + '"><img src="' + p.file_path + '" alt="' + esc(p.original_name) + '" loading="lazy" onerror="window.__photoFallback(this,\'' + o.id + '\',\'' + p.id + '\')"></button>').join('') + '</div>'
+    : '<div class="m-empty" style="padding:16px">Ingen billeder endnu.</div>';
+  const docsHtml = data.documents.length
+    ? data.documents.map(d =>
+        '<button class="m-menu-item" data-doc="' + d.id + '" data-order="' + o.id + '"><i data-lucide="file-text"></i><span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(d.original_name) + '</span><i data-lucide="chevron-right" style="width:16px;height:16px"></i></button>').join('')
+    : '<div class="m-empty" style="padding:16px">Ingen dokumenter.</div>';
+
+  return (fromCache ? '<div class="m-offline-note" style="display:block">Viser sagen fra offline-lager.</div>' : '') +
+    '<div class="m-card">' +
+      '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px">' +
+        '<h2 style="margin:0">Sag ' + esc(o.order_number) + '</h2>' +
+        '<span class="m-order-stage">Igang</span>' +
+      '</div>' +
+      '<div style="font-weight:700;font-size:17px;margin-top:8px">' + esc(o.title) + '</div>' +
+      '<div class="m-order-name">' + esc(o.customer_name) + '</div>' +
+    '</div>' +
+    (addr ? '<div class="m-card"><h2><i data-lucide="map-pin"></i>Adresse</h2><div class="m-addr">' + esc(addr) + '</div>' +
+      '<div class="m-action-row" style="margin-top:12px">' +
+        '<a class="m-action-btn" href="' + esc(mapUrl) + '" target="_blank" rel="noopener"><i data-lucide="map"></i>Åbn i kort</a>' +
+        (tel ? '<a class="m-action-btn" href="' + esc(tel) + '"><i data-lucide="phone"></i>Ring</a>' : '') +
+      '</div>' +
+      (data.contact && data.contact.contact_name ? '<div style="margin-top:10px;font-size:14px;color:var(--m-muted)">Kontakt: ' + esc(data.contact.contact_name) + (data.contact.contact_phone ? ' · ' + esc(data.contact.contact_phone) : '') + '</div>' : '') +
+    '</div>' : '') +
+    (o.notes ? '<div class="m-card"><h2><i data-lucide="align-left"></i>Beskrivelse</h2><div style="font-size:15px;line-height:1.55;white-space:pre-wrap">' + esc(o.notes) + '</div></div>' : '') +
+    '<div class="m-card"><h2><i data-lucide="image"></i>Billeder</h2>' + photosHtml + '</div>' +
+    '<div class="m-card"><h2><i data-lucide="folder"></i>Dokumenter</h2>' + docsHtml + '</div>' +
+    '<button class="m-btn m-btn-block" id="mRegisterTime" data-order="' + o.id + '" style="margin-top:4px"><i data-lucide="clock"></i>Registrér tid på sagen</button>' +
+    '<!-- Upload-knap tilfoejes i Del 5 -->';
+}
+
+// Klik: dokument/billede aabnes via auth-fetch (token i header), tid-knap gaar til tid-view
+document.addEventListener('click', async (e) => {
+  const timeBtn = e.target.closest && e.target.closest('#mRegisterTime');
+  if (timeBtn) { navigate('#/tid/' + timeBtn.dataset.order); return; }
+  const docBtn = e.target.closest && e.target.closest('[data-doc]');
+  if (docBtn) {
+    const url = '/api/orders/' + docBtn.dataset.order + '/documents/' + docBtn.dataset.doc + '/content';
+    try {
+      const token = getToken();
+      const res = await fetch(url, { headers: { Authorization: token ? 'Bearer ' + token : '' } });
+      if (!res.ok) throw new Error('Kunne ikke hente fil');
+      const blob = await res.blob();
+      const objUrl = URL.createObjectURL(blob);
+      window.open(objUrl, '_blank');
+      setTimeout(() => URL.revokeObjectURL(objUrl), 60000);
+    } catch (err) {
+      toast(err.message || 'Kunne ikke åbne filen', true);
+    }
+  }
+});
+
+// Fallback: hent billede via auth-fetch (R2-lagrede filer kan ikke ses direkte via /uploads/)
+window.__photoFallback = async function (imgEl, orderId, docId) {
+  try {
+    const token = getToken();
+    const res = await fetch('/api/orders/' + orderId + '/documents/' + docId + '/content', { headers: { Authorization: token ? 'Bearer ' + token : '' } });
+    if (!res.ok) throw new Error('ikke fundet');
+    const blob = await res.blob();
+    imgEl.src = URL.createObjectURL(blob);
+  } catch (e) {
+    imgEl.parentNode.style.display = 'none';
+  }
+};
 
 // ---------- Min profil ----------
 async function renderProfil() {
