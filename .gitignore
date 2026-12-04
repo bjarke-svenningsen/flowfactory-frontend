@@ -13,3 +13,9 @@ breeze.db.backup-stage
 shot-*.png
 tilbud-print-check.pdf
 screenshot-quote.mjs
+
+# Lokal seed-kopi + databaser - aldrig i git
+breeze.db.seed.local
+*.db
+*.db-wal
+*.db-shm
