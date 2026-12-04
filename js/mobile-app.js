@@ -6,7 +6,7 @@ import { queueCount, cacheClear } from './offline-queue.js';
 
 // Versionsangivelse - vises nederst i Min profil og logs i konsollen.
 // Husk at holde den i synk med CACHE_NAME i service-worker.js.
-export const APP_VERSION = '1.1-mobil (SW v194)';
+export const APP_VERSION = '1.1-mobil (SW v195)';
 try { console.log('SG Seest mobil-app v' + APP_VERSION); } catch (e) { /* ok */ }
 
 const $ = (id) => document.getElementById(id);
@@ -432,27 +432,60 @@ async function renderTid(orderId) {
   // Offline-ko: taeller ko-elementer med paa deres dag
   let queued = [];
   try { queued = await queueList(); } catch (e) { /* ignoreres */ }
-  // Uge-gitter: 7 dagkolonner - tryk paa en dag for at registrere paa den dag
+  // Uge-strimmel (dag-vaelger) + dags-tidslinje med blokke i hojde efter antal timer
   const today = todayStr();
-  const grid = [];
+  const DAY_LONG = ['Søndag', 'Mandag', 'Tirsdag', 'Onsdag', 'Torsdag', 'Fredag', 'Lørdag'];
+  const qOnDay = queued.filter(it => it.kind === 'time' && it.payload && it.payload.date === tidState.date);
+  const dayEns = entriesOn(tidState.date);
+  const SCALE_START = 5, SCALE_END = 22, PX_PER_H = 56;
+
+  const toMin = (t) => { const [h, m] = String(t || '0:0').split(':').map(Number); return (h || 0) * 60 + (m || 0); };
+  // Laanes-inddeling saa overlappende blokke laegger sig side om side
+  const sorted = dayEns.slice().sort((a, b) => toMin(a.start_time) - toMin(b.start_time));
+  const laneEnd = [];
+  sorted.forEach(en => {
+    let lane = laneEnd.findIndex(end => toMin(en.start_time) >= end);
+    if (lane === -1) { lane = laneEnd.length; laneEnd.push(0); }
+    en.__lane = lane;
+    laneEnd[lane] = toMin(en.end_time);
+  });
+  const laneCount = Math.max(1, laneEnd.length);
+  const totalMin = (SCALE_END - SCALE_START) * 60;
+  const topOf = (en) => Math.max(0, (toMin(en.start_time) - SCALE_START * 60) / totalMin * 100);
+  const heightPct = (en) => {
+    const dur = Math.max(30, toMin(en.end_time) - toMin(en.start_time));
+    return Math.min(100 - topOf(en), dur / totalMin * 100);
+  };
+  const blockCls = (en) => en.entry_type === 'sick' ? 'sick' : en.entry_type === 'workshop' ? 'workshop' : ((String(en.material_number) === '8001') ? 'overtime' : 'order');
+  const blockLbl = (en) => en.entry_type === 'sick' ? 'Sygdom' : en.entry_type === 'workshop' ? 'Værksted' : (String(en.material_number) === '8001' ? 'Overtid' : (en.order_number ? en.order_number : 'Ordre'));
+
+  let scaleHtml = '';
+  for (let h = SCALE_START; h <= SCALE_END; h++) {
+    scaleHtml += '<button class="m-tl-hour" style="top:calc(' + ((h - SCALE_START) * PX_PER_H) + 'px - 1px)" data-tidslot="' + h + '" aria-label="Registrer fra ' + h + ':00"><span>' + String(h).padStart(2, '0') + '</span></button>';
+  }
+  const blocksHtml = sorted.map(en =>
+    '<button class="m-tl-block ' + blockCls(en) + '" style="top:' + topOf(en) + '%;height:calc(' + heightPct(en) + '% - 4px);left:calc(' + (en.__lane * 100 / laneCount) + '% + 3px);width:calc(' + (100 / laneCount) + '% - 6px)" data-tidenday="1">' +
+      '<b>(' + esc(String(en.duration_hours)) + ')</b> ' + esc(en.start_time || '') + '-' + esc(en.end_time || '') + '<br>' + esc(blockLbl(en)) +
+      (en.notes ? '<br><span class="m-tl-notes">' + esc(en.notes) + '</span>' : '') +
+    '</button>').join('') +
+    qOnDay.map(() => '<div class="m-tl-block workshop queued" style="left:3px;width:calc(100% - 6px)">Venter i køen…</div>').join('');
+
+  const selD = new Date(tidState.date + 'T12:00:00');
+  const dayTitle = DAY_LONG[selD.getDay()] + '<br><span style="font-weight:400;font-size:12px;color:var(--m-muted)">' + fmtDayNo(tidState.date) + ' · Timer: ' + hoursLabel(dayEns) + ' t</span>';
+
+  // Tynd dag-strimmel til hurtigt dags-hop (mandag-sondag i den valgte uge)
+  const weekDaysHtml = [];
   for (let i = 0; i < 7; i++) {
     const ds = addDays(weekStart, i);
-    const ens = entriesOn(ds);
-    const qEns = queued.filter(it => it.kind === 'time' && it.payload && it.payload.date === ds);
     const cls = ['m-day-col'];
     if (ds === today) cls.push('today');
-    if (ds === tidState.date && tidState.dayOpen) cls.push('selected');
-    grid.push('<button class="' + cls.join(' ') + '" data-tidday="' + ds + '">' +
+    if (ds === tidState.date) cls.push('selected');
+    weekDaysHtml.push('<button class="' + cls.join(' ') + '" data-tidday="' + ds + '">' +
       '<span class="m-day-name">' + DAY_SHORT[i] + '</span>' +
-      '<span class="m-day-date">' + fmtDayNo(ds) + (qEns.length ? ' +' + qEns.length : '') + '</span>' +
-      '<span class="m-day-hours">Timer: ' + hoursLabel(ens) + '</span>' +
-      '<span class="m-day-cells">' + ens.map(en => {
-        const cls2 = en.entry_type === 'sick' ? 'sick' : en.entry_type === 'workshop' ? 'workshop' : ((String(en.material_number) === '8001') ? 'overtime' : 'order');
-        return '<span class="m-day-entry ' + cls2 + '">' + esc(String(en.duration_hours)) + ' t</span>';
-      }).join('') + qEns.map(() => '<span class="m-day-entry workshop" title="Venter i køen">kø</span>').join('') + '</span>' +
+      '<span class="m-day-date">' + fmtDayNo(ds) + '</span>' +
+      '<span class="m-day-hours">Timer: ' + hoursLabel(entriesOn(ds)) + '</span>' +
       '</button>');
   }
-  const weekTitle = fmtDayNo(weekStart) + ' – ' + fmtDayNo(weekEnd);
 
   const queueHtml = queued.length
     ? '<div class="m-card"><h2><i data-lucide="cloud-upload"></i>Venter på at blive sendt (' + queued.length + ')</h2>' +
@@ -498,13 +531,18 @@ async function renderTid(orderId) {
 
   return '<div class="m-card"><h2><i data-lucide="calendar-days"></i>Min tid</h2>' +
     '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px">' +
-      '<button class="m-header-btn" data-tidweek="-7" aria-label="Forrige uge"><i data-lucide="chevron-left"></i></button>' +
-      '<span style="font-weight:700;font-size:14px">' + weekTitle + '</span>' +
-      '<button class="m-header-btn" data-tidweek="7" aria-label="Næste uge"><i data-lucide="chevron-right"></i></button>' +
+      '<button class="m-header-btn" data-tidday-shift="-1" aria-label="Forrige dag"><i data-lucide="chevron-left"></i></button>' +
+      '<span style="font-weight:700;font-size:14px;text-align:center;line-height:1.3">' + dayTitle + '</span>' +
+      '<button class="m-header-btn" data-tidday-shift="1" aria-label="Næste dag"><i data-lucide="chevron-right"></i></button>' +
     '</div>' +
-    '<div class="m-week-grid">' + grid.join('') + '</div>' +
-    (weekStart !== mondayOf(today) ? '<button class="m-btn m-btn-secondary m-btn-block" data-tidweek="0" style="margin-top:10px"><i data-lucide="calendar-check"></i>Denne uge</button>' : '') +
-    '<p style="margin:10px 0 0;font-size:13px;color:var(--m-muted)">Tryk på en dag for at registrere eller se dagens timer.</p>' +
+    '<div class="m-week-grid">' +
+      weekDaysHtml +
+    '</div>' +
+    (tidState.date !== today ? '<button class="m-btn m-btn-secondary m-btn-block" data-tidday="' + today + '" style="margin-top:10px"><i data-lucide="calendar-check"></i>I dag</button>' : '') +
+    '<div class="m-timeline" style="--pxh:' + PX_PER_H + 'px;height:' + ((SCALE_END - SCALE_START) * PX_PER_H) + 'px">' +
+      scaleHtml + blocksHtml +
+    '</div>' +
+    '<p style="margin:10px 0 0;font-size:13px;color:var(--m-muted)">Tryk på en time i skalaen for at registrere tid.</p>' +
     '</div>' +
     formHtml +
     queueHtml;
@@ -527,19 +565,29 @@ document.addEventListener('click', async (e) => {
     navigate('#/sag/' + tidState.orderId);
     return;
   }
-  const weekBtn = e.target.closest && e.target.closest('[data-tidweek]');
+  const weekBtn = e.target.closest && e.target.closest('[data-tidday-shift]');
   if (weekBtn) {
-    const off = Number(weekBtn.dataset.tidweek);
-    tidState.weekAnchor = off === 0 ? todayStr() : addDays(mondayOf(tidState.weekAnchor), off);
+    const off = Number(weekBtn.dataset.tiddayShift);
+    tidState.date = off === 0 ? todayStr() : addDays(tidState.date, off);
+    tidState.weekAnchor = tidState.date;
+    tidState.dayOpen = false;
+    render();
+    return;
+  }
+  const slotBtn = e.target.closest && e.target.closest('[data-tidslot]');
+  if (slotBtn) {
+    const h = Number(slotBtn.dataset.tidslot);
+    tidState.dayOpen = true;
+    tidState.start = String(h).padStart(2, '0') + ':00';
+    tidState.end = String(Math.min(h + 1, 23)).padStart(2, '0') + ':00';
     render();
     return;
   }
   const dayBtn = e.target.closest && e.target.closest('[data-tidday]');
   if (dayBtn) {
     tidState.date = dayBtn.dataset.tidday;
-    tidState.dayOpen = true;
-    tidState.start = '07:00';
-    tidState.end = '16:00';
+    tidState.weekAnchor = tidState.date;
+    tidState.dayOpen = false;
     tidState.notes = '';
     render();
     return;
