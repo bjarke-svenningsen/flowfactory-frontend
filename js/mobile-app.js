@@ -34,12 +34,133 @@ export function toast(msg, isError) {
 
 // ---------- Routing ----------
 export const views = {
-  overblik: { title: 'SG Seest', render: async () => '<div class="m-spinner"></div>' },
-  sag: { title: 'Sag', render: async () => '<div class="m-spinner"></div>' },
-  tid: { title: 'Registrér tid', render: async () => '<div class="m-spinner"></div>' },
-  profil: { title: 'Min profil', render: async () => '<div class="m-spinner"></div>' },
+  overblik: { title: 'SG Seest', render: renderOverblik },
+  sag: { title: 'Sag', render: async () => '<div class="m-spinner"></div>' }, // udfyldes i Del 3
+  tid: { title: 'Registrér tid', render: async () => '<div class="m-spinner"></div>' }, // udfyldes i Del 4
+  profil: { title: 'Min profil', render: renderProfil },
 };
 export function registerView(name, def) { views[name] = def; }
+
+// ---------- Mobil-API (oekonomi-frie /api/mobile/* endpoints + cache) ----------
+import { cacheGet, cachePut } from './offline-queue.js';
+
+export async function mobileApi(path, opts = {}) {
+  const token = getToken();
+  try {
+    const res = await fetch(path, {
+      ...opts,
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: token ? `Bearer ${token}` : '',
+        ...(opts.headers || {}),
+      },
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const err = new Error(data.error || 'Fejl');
+      err.status = res.status; // 401 = log ud; 503/net = behold alt
+      throw err;
+    }
+    return data;
+  } catch (err) {
+    if (err && err.status) throw err;
+    const e = new Error('Ingen internetforbindelse');
+    e.offline = true;
+    throw e;
+  }
+}
+
+// ---------- Overblik ----------
+let overblikFilter = 'all';
+let overblikSearch = '';
+let overblikCache = null;
+
+async function renderOverblik() {
+  let orders = null;
+  let fromCache = false;
+  try {
+    orders = await mobileApi('/api/mobile/orders');
+    overblikCache = orders;
+    try { await cachePut('mobile:orders', orders); } catch (e) { /* cache-fejl er ok */ }
+  } catch (err) {
+    if (err.status === 401) { onUnauthorized(); return '<div class="m-spinner"></div>'; }
+    if (err.status && err.status !== 503) {
+      return '<div class="m-card">' + esc(err.message) + '</div>';
+    }
+    // offline/net-fejl: vis seneste cache
+    try { orders = await cacheGet('mobile:orders'); } catch (e) { /* ignoreres */ }
+    fromCache = !!orders;
+    if (!orders) return '<div class="m-empty">Ingen internetforbindelse og ingen gemte sager endnu.<br><br>Åbn appen med internet første gang.</div>';
+  }
+  return overblikHtml(orders, fromCache);
+}
+
+function overblikHtml(orders, fromCache) {
+  const chips = [
+    { key: 'all', label: 'Alle igangværende' },
+    { key: 'mine', label: 'Mine sager' },
+  ];
+  let list = orders;
+  if (overblikFilter === 'mine') list = list.filter(o => o.my_order);
+  const q = overblikSearch.trim().toLowerCase();
+  if (q) {
+    list = list.filter(o =>
+      String(o.order_number || '').toLowerCase().includes(q) ||
+      String(o.title || '').toLowerCase().includes(q) ||
+      String(o.customer_name || '').toLowerCase().includes(q) ||
+      String(o.order_address || '').toLowerCase().includes(q) ||
+      String(o.order_postal_code || '').toLowerCase().includes(q)
+    );
+  }
+  const rows = list.length
+    ? list.map(o =>
+        '<button class="m-order-row" data-id="' + o.id + '">' +
+          '<span><span class="m-order-num">Sag ' + esc(o.order_number) + '</span>' +
+          '<div class="m-order-name">' + esc(o.title) + ' · ' + esc(o.customer_name) + '</div>' +
+          (o.my_order ? '<div class="m-order-name" style="color:#16A34A;font-weight:600">Min sag</div>' : '') + '</span>' +
+          '<span class="m-order-stage">Igang</span>' +
+        '</button>').join('')
+    : '<div class="m-empty">Ingen sager matcher.</div>';
+  return '<div class="m-search-row"><input class="m-input" id="mSearch" type="search" placeholder="Søg sagsnummer, kunde, adresse…" value="' + esc(overblikSearch) + '"></div>' +
+    '<div class="m-filters">' + chips.map(c =>
+      '<button class="m-filter-chip' + (overblikFilter === c.key ? ' active' : '') + '" data-filter="' + c.key + '">' + esc(c.label) + '</button>').join('') + '</div>' +
+    (fromCache ? '<div class="m-offline-note" style="display:block">Viser senest hentede sager (offline).</div>' : '') +
+    rows;
+}
+
+// Delegeret event-handling for Overblik (binds once)
+document.addEventListener('input', (e) => {
+  if (e.target && e.target.id === 'mSearch') {
+    overblikSearch = e.target.value;
+    const input = e.target;
+    const pos = input.selectionStart;
+    const { name } = parseHash();
+    if (name === 'overblik') {
+      const orders = overblikCache;
+      if (orders) $('mView').innerHTML = overblikHtml(orders, document.body.classList.contains('is-offline'));
+      refreshIcons();
+      const again = $('mSearch');
+      if (again) { again.focus(); try { again.setSelectionRange(pos, pos); } catch (err) { /* ok */ } }
+    }
+  }
+});
+document.addEventListener('click', async (e) => {
+  const chip = e.target.closest && e.target.closest('.m-filter-chip');
+  if (chip) {
+    overblikFilter = chip.dataset.filter;
+    const orders = overblikCache || await cacheGet('mobile:orders').catch(() => null);
+    if (orders) {
+      $('mView').innerHTML = overblikHtml(orders, document.body.classList.contains('is-offline'));
+      refreshIcons();
+    }
+    return;
+  }
+  const row = e.target.closest && e.target.closest('.m-order-row');
+  if (row) {
+    overblikSearch = ''; // nulstil soegning naar man gaar ind paa en sag
+    navigate('#/sag/' + row.dataset.id);
+  }
+});
 
 function parseHash() {
   const h = location.hash.replace(/^#\/?/, '') || 'overblik';
@@ -207,7 +328,50 @@ export async function doLogout() {
   showLogin();
 }
 
-// ---------- Net-status ----------
+// ---------- Min profil ----------
+async function renderProfil() {
+  let user = window.__currentUser || null;
+  try {
+    const r = await mobileApi('/api/users/me');
+    user = r.user;
+    window.__currentUser = user;
+  } catch (err) {
+    if (err.status === 401) { onUnauthorized(); return '<div class="m-spinner"></div>'; }
+    if (!user) return '<div class="m-empty">Kunne ikke hente profil (' + esc(err.message) + ')</div>';
+  }
+  const initials = (user.name || '').split(/\s+/).map(s => s[0]).join('').slice(0, 2).toUpperCase();
+  const queued = await queueCount();
+  return '<div class="m-card" style="text-align:center">' +
+    '<div style="width:64px;height:64px;border-radius:50%;background:#2D3139;color:#fff;font-weight:700;font-size:22px;display:flex;align-items:center;justify-content:center;margin:0 auto 10px">' + esc(initials) + '</div>' +
+    '<div style="font-weight:700;font-size:17px">' + esc(user.name) + '</div>' +
+    '<div style="color:var(--m-muted);font-size:14px;margin-top:2px">' + esc(user.email) + '</div>' +
+    (user.position ? '<div style="color:var(--m-muted);font-size:14px">' + esc(user.position) + (user.department ? ' · ' + esc(user.department) : '') + '</div>' : '') +
+    '</div>' +
+    '<div class="m-card"><h2><i data-lucide="package"></i>Offline-kø</h2>' +
+    '<p style="margin:0;font-size:15px">' + (queued > 0 ? queued + ' element(er) venter på at blive sendt. De sendes automatisk når der er internet.' : 'Køen er tom – alt er sendt.') + '</p></div>' +
+    '<div class="m-card"><h2><i data-lucide="shield"></i>Sikkerhed</h2>' +
+    '<p style="margin:0 0 10px;font-size:14px;color:var(--m-muted)">Logger ud på ALLE enheder (telefon, tablet, pc). Alle skal logge ind igen.</p>' +
+    '<button class="m-btn m-btn-danger m-btn-block" id="mLogoutAll"><i data-lucide="log-out"></i>Log ud fra alle enheder</button></div>';
+}
+
+// Log ud fra alle enheder (taeller users.token_version op server-side)
+document.addEventListener('click', async (e) => {
+  if (!e.target.closest || !e.target.closest('#mLogoutAll')) return;
+  const queued = await queueCount();
+  if (queued > 0 && !confirm('Du har ' + queued + ' usendte elementer i køen. "Log ud fra alle enheder" sletter IKKE køen – den sendes ved næste login. Fortsæt?')) return;
+  try {
+    await mobileApi('/api/auth/logout-all', { method: 'POST' });
+    toast('Du er nu logget ud på alle enheder');
+  } catch (err) {
+    if (err.status === 401) { /* allerede ugyldigt - fortsæt til lokal logout */ }
+    else { toast(err.message, true); return; }
+  }
+  try { await cacheClear(); } catch (err2) { /* ignoreres */ }
+  clearToken();
+  location.hash = '';
+  showLogin();
+});
+
 function updateOnline() {
   document.body.classList.toggle('is-offline', !navigator.onLine);
   if (navigator.onLine) {

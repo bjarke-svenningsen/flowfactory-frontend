@@ -2924,6 +2924,84 @@ app.get('/api/quotes/:id', auth, async (req, res) => {
   res.json(quote);
 });
 
+// --- MOBIL-PWA ENDPOINTS (v188) ---
+// Alt under /api/mobile/ er oekonomi-FRIT (mobil-app viser ALDRIG beloeb) og maa
+// caches af service-workeren til offline brug (se service-worker.js, MOBILE_CACHEABLE).
+
+// Sagsliste til mobil: kun igangvaerende hovedordrer, uden oekonomi.
+// my_order = der findes time_entries for den indloggede bruger paa sagen ("Mine sager").
+app.get('/api/mobile/orders', auth, async (req, res) => {
+  const orders = await db.all(`
+    SELECT q.id, q.order_number, q.title, q.status, q.order_stage, q.order_type,
+           q.order_address, q.order_postal_code, q.order_city,
+           c.company_name AS customer_name
+    FROM quotes q
+    JOIN customers c ON q.customer_id = c.id
+    WHERE q.status = 'accepted' AND q.order_stage = 'in_progress'
+      AND q.is_extra_work = 0 AND q.parent_order_id IS NULL
+    ORDER BY q.id DESC
+  `);
+  const mine = await db.all('SELECT DISTINCT order_id FROM time_entries WHERE user_id = ? AND order_id IS NOT NULL', [req.user.id]);
+  const mineSet = new Set(mine.map(r => r.order_id));
+  res.json(orders.map(o => ({ ...o, my_order: mineSet.has(o.id) })));
+});
+
+// Sagsdetaljer til mobil: sag + kontakt (navn/telefon) + dokumenter (samme synligheds-
+// regler som /api/orders/:orderId/documents) + brugerens egne tidsregistreringer.
+// Ingen linjer, ingen oekonomi, ingen faktura-felter.
+app.get('/api/mobile/orders/:id', auth, async (req, res) => {
+  const orderId = Number(req.params.id);
+  const o = await db.get(`
+    SELECT q.id, q.order_number, q.title, q.status, q.order_stage, q.order_type,
+           q.order_address, q.order_postal_code, q.order_city, q.notes,
+           c.company_name AS customer_name
+    FROM quotes q
+    JOIN customers c ON q.customer_id = c.id
+    WHERE q.id = ? AND q.is_extra_work = 0 AND q.parent_order_id IS NULL
+  `, [orderId]);
+  if (!o) return res.status(404).json({ error: 'Sag ikke fundet' });
+
+  // Montorer kan KUN se igangvaerende ordrer (samme regel som desktop)
+  if (isMontor(req) && !isInProgressOrder(o)) return res.status(403).json({ error: 'Adgang nægtet' });
+
+  // Kontakt: valgt kontaktperson ellers kundens default
+  let contact = await db.get('SELECT name AS contact_name, phone AS contact_phone, email AS contact_email FROM customer_contacts WHERE id = (SELECT contact_person_id FROM quotes WHERE id = ?)', [orderId]);
+  if (!contact || !contact.contact_name) {
+    const cust = await db.get('SELECT contact_person, phone, email FROM customers WHERE id = (SELECT customer_id FROM quotes WHERE id = ?)', [orderId]);
+    if (cust) contact = { contact_name: cust.contact_person, contact_phone: cust.phone, contact_email: cust.email };
+  }
+
+  // Dokumenter: vi vaelger selv felterne ud (ingen oekonomi/interne felter).
+  // Montorer ser KUN dokumenter med visibility != 'admin' (samme regel som desktop).
+  const isAdmin = !!req.user.is_admin;
+  const docs = isAdmin ? (await db.all(`
+      SELECT d.id, d.original_name, d.document_type, d.file_path, d.storage_provider, d.storage_key,
+             d.created_at, u.name AS uploaded_by_name
+      FROM order_documents d
+      JOIN users u ON d.uploaded_by = u.id
+      WHERE d.order_id = ?
+      ORDER BY d.created_at DESC
+    `, [orderId])) : (await db.all(`
+      SELECT d.id, d.original_name, d.document_type, d.file_path, d.storage_provider, d.storage_key,
+             d.created_at, u.name AS uploaded_by_name
+      FROM order_documents d
+      JOIN users u ON d.uploaded_by = u.id
+      WHERE d.order_id = ? AND (d.visibility != 'admin' OR d.visibility IS NULL)
+      ORDER BY d.created_at DESC
+    `, [orderId]));
+
+  const photos = docs.filter(d => d.document_type === 'photo');
+  const otherDocs = docs.filter(d => d.document_type !== 'photo');
+
+  // Brugerens egne tidsregistreringer paa sagen
+  const myEntries = await db.all(`
+    SELECT id, date, start_time, end_time, duration_hours, entry_type, notes, is_locked
+    FROM time_entries WHERE user_id = ? AND order_id = ? ORDER BY date DESC, id DESC
+  `, [req.user.id, orderId]);
+
+  res.json({ order: o, contact: contact || null, photos, documents: otherDocs, my_entries: myEntries });
+});
+
 app.post('/api/quotes', auth, async (req, res) => {
   try {
     // Montoer kan ikke oprette tilbud/ordrer
