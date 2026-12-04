@@ -17,7 +17,11 @@ async function api(path, opts = {}) {
     },
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || 'Fejl');
+  if (!res.ok) {
+    const err = new Error(data.error || 'Fejl');
+    err.status = res.status; // 401 = log ud; 503/500 = fejl, behold login
+    throw err;
+  }
   return data;
 }
 

@@ -84,7 +84,8 @@ const timePage = {
             this.currentUser = userData.user;
             this.selectedUserId = userData.user.id; // Default to own ID
         } catch (error) {
-            window.location.href = 'index.html';
+            if (error && error.status === 401) { window.location.href = 'index.html'; return; }
+            alert('Kunne ikke hente din profil - proev igen om lidt.');
             return;
         }
 

@@ -1,7 +1,7 @@
 // SG Seest Gulvteknik Service Worker
 // Provides offline caching and PWA functionality
 
-const CACHE_NAME = 'breeze-portal-v185';
+const CACHE_NAME = 'breeze-portal-v186';
 const urlsToCache = [
   '/',
   '/dashboard.html',

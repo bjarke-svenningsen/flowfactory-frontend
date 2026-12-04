@@ -15,7 +15,8 @@ const materialsPage = {
                 return;
             }
         } catch (error) {
-            window.location.href = 'index.html';
+            if (error && error.status === 401) { window.location.href = 'index.html'; return; }
+            alert('Kunne ikke hente din profil - proev igen om lidt.');
             return;
         }
 

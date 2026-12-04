@@ -402,12 +402,13 @@ function auth(req, res, next) {
     // fra Ledelsen slaar igennem med det samme - uden at brugeren skal logge ind igen.
     db.get('SELECT is_admin FROM users WHERE id = ?', [req.user.id])
       .then(function (u) {
-        req.user.is_admin = u ? !!u.is_admin : false;
+        if (!u) return res.status(401).json({ error: 'Login ikke længere gyldigt' });
+        req.user.is_admin = !!u.is_admin;
         next();
       })
       .catch(function () {
-        req.user.is_admin = false;
-        next();
+        // Databasefejl: svar 503 (klienten behandler KUN 401 som logout)
+        return res.status(503).json({ error: 'Prøv igen om lidt' });
       });
   } catch {
     return res.status(401).json({ error: 'Invalid token' });
@@ -595,12 +596,16 @@ function montorGuard(req, res, next) {
   // v88: is_admin slaas altid op i DB (tidligere kun for gamle tokens), saa
   // rolleaendringer virker uden ny login.
   (async function () {
+    let u = null;
+    let dbError = false;
     try {
-      const u = await db.get('SELECT is_admin FROM users WHERE id = ?', [req.user.id]);
-      req.user.is_admin = u ? !!u.is_admin : false;
+      u = await db.get('SELECT is_admin FROM users WHERE id = ?', [req.user.id]);
     } catch (e) {
-      req.user.is_admin = false;
+      dbError = true;
     }
+    if (dbError) return res.status(503).json({ error: 'Prøv igen om lidt' });
+    if (!u) return res.status(401).json({ error: 'Login ikke længere gyldigt' });
+    req.user.is_admin = !!u.is_admin;
     if (isMontor(req)) return res.status(403).json({ error: 'Adgang nægtet - din afdeling har ikke adgang til denne funktion' });
     next();
   })();
