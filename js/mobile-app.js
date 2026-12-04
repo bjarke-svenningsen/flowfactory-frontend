@@ -6,7 +6,7 @@ import { queueCount, cacheClear } from './offline-queue.js';
 
 // Versionsangivelse - vises nederst i Min profil og logs i konsollen.
 // Husk at holde den i synk med CACHE_NAME i service-worker.js.
-export const APP_VERSION = '1.1-mobil (SW v196)';
+export const APP_VERSION = '1.1-mobil (SW v197)';
 try { console.log('SG Seest mobil-app v' + APP_VERSION); } catch (e) { /* ok */ }
 
 const $ = (id) => document.getElementById(id);
@@ -463,6 +463,8 @@ async function renderTid(orderId) {
   for (let h = SCALE_START; h <= SCALE_END; h++) {
     scaleHtml += '<button class="m-tl-hour" style="top:calc(' + ((h - SCALE_START) * PX_PER_H) + 'px - 1px)" data-tidslot="' + h + '" aria-label="Registrer fra ' + h + ':00"><span>' + String(h).padStart(2, '0') + '</span></button>';
   }
+  // Usynligt klik-lag over hele tidslinjen, saadanet man kan trykke hvor som helst i det hvide
+  const tapLayerHtml = '<button class="m-tl-taplayer" data-tidtap="1" aria-label="Registrer tid"></button>';
   const blocksHtml = sorted.map(en =>
     '<button class="m-tl-block ' + blockCls(en) + '" style="top:' + topOf(en) + '%;height:calc(' + heightPct(en) + '% - 4px);left:calc(' + (en.__lane * 100 / laneCount) + '% + 3px);width:calc(' + (100 / laneCount) + '% - 6px)" data-tidenday="1">' +
       '<b>(' + esc(String(en.duration_hours)) + ')</b> ' + esc(en.start_time || '') + '-' + esc(en.end_time || '') + '<br>' + esc(blockLbl(en)) +
@@ -536,13 +538,13 @@ async function renderTid(orderId) {
       '<button class="m-header-btn" data-tidday-shift="1" aria-label="Næste dag"><i data-lucide="chevron-right"></i></button>' +
     '</div>' +
     '<div class="m-week-grid">' +
-      weekDaysHtml +
+      weekDaysHtml.join('') +
     '</div>' +
     (tidState.date !== today ? '<button class="m-btn m-btn-secondary m-btn-block" data-tidday="' + today + '" style="margin-top:10px"><i data-lucide="calendar-check"></i>I dag</button>' : '') +
     '<div class="m-timeline" style="--pxh:' + PX_PER_H + 'px;height:' + ((SCALE_END - SCALE_START) * PX_PER_H) + 'px">' +
-      scaleHtml + blocksHtml +
+      scaleHtml + tapLayerHtml + blocksHtml +
     '</div>' +
-    '<p style="margin:10px 0 0;font-size:13px;color:var(--m-muted)">Tryk på en time i skalaen for at registrere tid.</p>' +
+    '<p style="margin:10px 0 0;font-size:13px;color:var(--m-muted)">Tryk i det hvide for at registrere tid - eller swipe til forrige/næste dag.</p>' +
     '</div>' +
     formHtml +
     queueHtml;
@@ -577,6 +579,19 @@ document.addEventListener('click', async (e) => {
   const slotBtn = e.target.closest && e.target.closest('[data-tidslot]');
   if (slotBtn) {
     const h = Number(slotBtn.dataset.tidslot);
+    tidState.dayOpen = true;
+    tidState.start = String(h).padStart(2, '0') + ':00';
+    tidState.end = String(Math.min(h + 1, 23)).padStart(2, '0') + ':00';
+    render();
+    return;
+  }
+  const tapLayer = e.target.closest && e.target.closest('[data-tidtap]');
+  if (tapLayer) {
+    // Beregn hvilken time der blev trykket paa ud fra y-positionen i tidslinjen
+    const tl = tapLayer.closest('.m-timeline');
+    const rect = tl.getBoundingClientRect();
+    const HOURS = 17; // 05-22
+    const h = Math.max(0, Math.min(HOURS - 1, Math.floor((e.clientY - rect.top) / (rect.height / HOURS)))) + 5;
     tidState.dayOpen = true;
     tidState.start = String(h).padStart(2, '0') + ':00';
     tidState.end = String(Math.min(h + 1, 23)).padStart(2, '0') + ':00';
@@ -871,7 +886,27 @@ window.__photoFallback = async function (imgEl, orderId, docId) {
   }
 };
 
-// Pull-to-refresh: traek ned med fingeren i toppen for at opdatere
+// Swipe hojre/venstre paa tidslinjen = forrige/naeste dag
+(function () {
+  let sx = 0, sy = 0, onTl = false;
+  document.addEventListener('touchstart', (e) => {
+    const tl = e.target.closest && e.target.closest('.m-timeline');
+    onTl = !!tl;
+    if (onTl) { sx = e.touches[0].clientX; sy = e.touches[0].clientY; }
+  }, { passive: true });
+  document.addEventListener('touchend', (e) => {
+    if (!onTl) return;
+    onTl = false;
+    const dx = e.changedTouches[0].clientX - sx;
+    const dy = e.changedTouches[0].clientY - sy;
+    if (Math.abs(dx) < 60 || Math.abs(dx) < Math.abs(dy)) return;
+    tidState.date = addDays(tidState.date, dx < 0 ? 1 : -1);
+    tidState.weekAnchor = tidState.date;
+    tidState.dayOpen = false;
+    render();
+  });
+})();
+
 (function () {
   let startY = 0, pulling = false, dist = 0;
   const THRESHOLD = 80;

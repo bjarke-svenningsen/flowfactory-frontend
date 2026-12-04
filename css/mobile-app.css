@@ -287,3 +287,13 @@ body.is-offline .m-offline-note { display: block; }
 #mPullRefresh.ready{color:#d97706}
 #mPullRefresh.spinning svg{animation:spin 0.8s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
+
+/* Min tid: kompakt uge-strimmel + fuldbreddes tap i tidslinjen */
+.m-week-grid{grid-template-columns:repeat(7,minmax(0,1fr))}
+.m-day-col{min-height:52px;padding:4px 0;overflow:hidden}
+.m-day-name{font-size:10px}
+.m-day-date{font-size:11px}
+.m-day-hours{font-size:9px;white-space:nowrap}
+.m-tl-hour{left:0;width:100%;text-align:left}
+.m-tl-hour span{left:6px;right:auto}
+.m-tl-taplayer{position:absolute;inset:0;background:transparent;border:0;font:inherit;cursor:pointer;appearance:none;-webkit-appearance:none}
