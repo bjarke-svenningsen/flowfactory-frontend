@@ -255,3 +255,18 @@ body.is-offline .m-offline-note { display: block; }
 
 /* Lucide-ikoner generel stoerrelse */
 .lucide { width: 22px; height: 22px; }
+
+/* Min tid: uge-gitter */
+.m-week-grid{display:grid;grid-template-columns:repeat(7,1fr);gap:4px}
+.m-day-col{display:flex;flex-direction:column;align-items:center;gap:2px;padding:6px 2px;border:1px solid var(--m-border,#e2e8f0);border-radius:8px;background:#fff;min-height:64px;font:inherit;cursor:pointer;appearance:none;-webkit-appearance:none}
+.m-day-col.today{border-color:#d97706;background:#fffbeb}
+.m-day-col.selected{border-color:var(--m-primary,#2563eb);background:#eff6ff}
+.m-day-name{font-size:11px;font-weight:700;color:var(--m-muted,#64748b)}
+.m-day-date{font-size:12px;font-weight:600}
+.m-day-hours{font-size:10px;color:var(--m-muted,#64748b);white-space:nowrap}
+.m-day-cells{display:flex;flex-direction:column;gap:2px;width:100%;margin-top:2px}
+.m-day-entry{font-size:9px;border-radius:4px;padding:1px 0;text-align:center;color:#fff}
+.m-day-entry.order{background:#2563eb}
+.m-day-entry.workshop{background:#0ea5e9}
+.m-day-entry.overtime{background:#d97706}
+.m-day-entry.sick{background:#ef4444}

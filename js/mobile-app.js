@@ -6,7 +6,7 @@ import { queueCount, cacheClear } from './offline-queue.js';
 
 // Versionsangivelse - vises nederst i Min profil og logs i konsollen.
 // Husk at holde den i synk med CACHE_NAME i service-worker.js.
-export const APP_VERSION = '1.1-mobil (SW v193)';
+export const APP_VERSION = '1.1-mobil (SW v194)';
 try { console.log('SG Seest mobil-app v' + APP_VERSION); } catch (e) { /* ok */ }
 
 const $ = (id) => document.getElementById(id);
@@ -378,10 +378,35 @@ async function getMaterialIds() {
   return byNum;
 }
 
-let tidState = { orderId: null, type: 'order', date: todayStr(), start: '07:00', end: '16:00', notes: '' };
+let tidState = { orderId: null, type: 'order', date: todayStr(), start: '07:00', end: '16:00', notes: '', dayOpen: false, weekAnchor: todayStr() };
+
+// Uge-hjaelpere (uge = mandag-sondag)
+const DAY_SHORT = ['Man', 'Tir', 'Ons', 'Tor', 'Fre', 'Lor', 'Son'];
+function dateStrOf(d) {
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+function mondayOf(dateStr) {
+  const d = new Date(dateStr + 'T12:00:00');
+  d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
+  return dateStrOf(d);
+}
+function addDays(dateStr, n) {
+  const d = new Date(dateStr + 'T12:00:00');
+  d.setDate(d.getDate() + n);
+  return dateStrOf(d);
+}
+function fmtDayNo(dateStr) {
+  const [, m, dd] = dateStr.split('-');
+  return Number(dd) + '/' + Number(m);
+}
+function hoursLabel(entries) {
+  const t = entries.reduce((s, en) => s + (Number(en.duration_hours) || 0), 0);
+  return t ? String(Math.round(t * 100) / 100).replace('.', ',') : '–';
+}
 
 async function renderTid(orderId) {
   tidState.orderId = orderId || null;
+  if (orderId) tidState.dayOpen = true; // kom fra en sag: vis formen direkte
   const matIds = await getMaterialIds();
   window.__matIds = matIds;
 
@@ -394,16 +419,41 @@ async function renderTid(orderId) {
     } catch (e) { /* ignoreres */ }
   }
 
-  // Eksisterende registreringer for dagen (til overlap-advarsel) - egne entries
-  let existingToday = [];
+  // Ugens registreringer (egne) - bruges baade til uge-gitteret og dags-detaljerne
+  const weekStart = mondayOf(tidState.weekAnchor);
+  const weekEnd = addDays(weekStart, 6);
+  let weekEntries = [];
   try {
-    const res = await fetch('/api/time-entries?start_date=' + tidState.date + '&end_date=' + tidState.date, { headers: { Authorization: 'Bearer ' + getToken() } });
-    if (res.ok) existingToday = await res.json();
-  } catch (e) { /* offline: ingen overlap-tjek */ }
+    const res = await fetch('/api/time-entries?start_date=' + weekStart + '&end_date=' + weekEnd, { headers: { Authorization: 'Bearer ' + getToken() } });
+    if (res.ok) weekEntries = await res.json();
+  } catch (e) { /* offline: vis hvad vi har */ }
+  const entriesOn = (ds) => weekEntries.filter(en => en.date === ds);
 
-  // Ko-status
+  // Offline-ko: taeller ko-elementer med paa deres dag
   let queued = [];
   try { queued = await queueList(); } catch (e) { /* ignoreres */ }
+  // Uge-gitter: 7 dagkolonner - tryk paa en dag for at registrere paa den dag
+  const today = todayStr();
+  const grid = [];
+  for (let i = 0; i < 7; i++) {
+    const ds = addDays(weekStart, i);
+    const ens = entriesOn(ds);
+    const qEns = queued.filter(it => it.kind === 'time' && it.payload && it.payload.date === ds);
+    const cls = ['m-day-col'];
+    if (ds === today) cls.push('today');
+    if (ds === tidState.date && tidState.dayOpen) cls.push('selected');
+    grid.push('<button class="' + cls.join(' ') + '" data-tidday="' + ds + '">' +
+      '<span class="m-day-name">' + DAY_SHORT[i] + '</span>' +
+      '<span class="m-day-date">' + fmtDayNo(ds) + (qEns.length ? ' +' + qEns.length : '') + '</span>' +
+      '<span class="m-day-hours">Timer: ' + hoursLabel(ens) + '</span>' +
+      '<span class="m-day-cells">' + ens.map(en => {
+        const cls2 = en.entry_type === 'sick' ? 'sick' : en.entry_type === 'workshop' ? 'workshop' : ((String(en.material_number) === '8001') ? 'overtime' : 'order');
+        return '<span class="m-day-entry ' + cls2 + '">' + esc(String(en.duration_hours)) + ' t</span>';
+      }).join('') + qEns.map(() => '<span class="m-day-entry workshop" title="Venter i køen">kø</span>').join('') + '</span>' +
+      '</button>');
+  }
+  const weekTitle = fmtDayNo(weekStart) + ' – ' + fmtDayNo(weekEnd);
+
   const queueHtml = queued.length
     ? '<div class="m-card"><h2><i data-lucide="cloud-upload"></i>Venter på at blive sendt (' + queued.length + ')</h2>' +
       queued.map(it => {
@@ -418,28 +468,46 @@ async function renderTid(orderId) {
       }).join('') + '</div>'
     : '';
 
-  const orderLabel = tidState.orderId ? (sagLine || 'Sag #' + tidState.orderId) : 'Ingen sag valgt (Værksted/Overtid/Sygdom)';
-  return '<div class="m-card"><h2><i data-lucide="clock"></i>Ny registrering</h2>' +
-    '<div class="m-addr-label">Sag</div><div class="m-addr" style="margin-bottom:4px">' + esc(orderLabel) + '</div>' +
-    '<label class="m-label" for="mTidDate">Dato</label><input class="m-input" type="date" id="mTidDate" value="' + tidState.date + '">' +
-    '<label class="m-label" for="mTidType">Type</label><select class="m-select" id="mTidType">' +
-      TIME_TYPES.map(t => '<option value="' + t.key + '"' + (tidState.type === t.key ? ' selected' : '') + '>' + t.label + '</option>').join('') + '</select>' +
-    '<div style="display:flex;gap:10px">' +
-      '<div style="flex:1"><label class="m-label" for="mTidStart">Fra</label><input class="m-input" type="time" id="mTidStart" value="' + tidState.start + '"></div>' +
-      '<div style="flex:1"><label class="m-label" for="mTidEnd">Til</label><input class="m-input" type="time" id="mTidEnd" value="' + tidState.end + '"></div>' +
+  // Dags-detaljer + formular (vises naar man trykker paa en dag eller kommer fra en sag)
+  const existingToday = tidState.dayOpen ? entriesOn(tidState.date) : [];
+  let formHtml = '';
+  if (tidState.dayOpen) {
+    const orderLabel = tidState.orderId ? (sagLine || 'Sag #' + tidState.orderId) : 'Ingen sag valgt (Værksted/Overtid/Sygdom)';
+    formHtml = '<div class="m-card"><h2><i data-lucide="clock"></i>Ny registrering ' + esc(fmtDayNo(tidState.date)) + '</h2>' +
+      '<div class="m-addr-label">Sag</div><div class="m-addr" style="margin-bottom:4px">' + esc(orderLabel) + '</div>' +
+      '<label class="m-label" for="mTidDate">Dato</label><input class="m-input" type="date" id="mTidDate" value="' + tidState.date + '">' +
+      '<label class="m-label" for="mTidType">Type</label><select class="m-select" id="mTidType">' +
+        TIME_TYPES.map(t => '<option value="' + t.key + '"' + (tidState.type === t.key ? ' selected' : '') + '>' + t.label + '</option>').join('') + '</select>' +
+      '<div style="display:flex;gap:10px">' +
+        '<div style="flex:1"><label class="m-label" for="mTidStart">Fra</label><input class="m-input" type="time" id="mTidStart" value="' + tidState.start + '"></div>' +
+        '<div style="flex:1"><label class="m-label" for="mTidEnd">Til</label><input class="m-input" type="time" id="mTidEnd" value="' + tidState.end + '"></div>' +
+      '</div>' +
+      '<label class="m-label" for="mTidNotes">Bemærkning (valgfri)</label><textarea class="m-textarea" id="mTidNotes" rows="2"></textarea>' +
+      '<button class="m-btn m-btn-block" id="mTidSave" style="margin-top:14px"><i data-lucide="check"></i>Gem registrering</button>' +
+      '<button class="m-btn m-btn-secondary m-btn-block" id="mTidClose" style="margin-top:8px"><i data-lucide="x"></i>Luk</button>' +
+      (tidState.orderId ? '<button class="m-btn m-btn-secondary m-btn-block" id="mTidGoSag" style="margin-top:8px"><i data-lucide="undo-2"></i>Tilbage til sagen</button>' : '') +
+      '</div>' +
+      (existingToday.length ? '<div class="m-card"><h2><i data-lucide="list"></i>Registreret ' + esc(fmtDayNo(tidState.date)) + '</h2>' +
+        existingToday.map(en => {
+          const cls = en.entry_type === 'sick' ? 'sick' : en.entry_type === 'workshop' ? 'workshop' : ((String(en.material_number) === '8001') ? 'overtime' : 'order');
+          const lbl = en.entry_type === 'sick' ? 'Sygdom' : en.entry_type === 'workshop' ? 'Værksted' : (String(en.material_number) === '8001' ? 'Overtid' : 'Ordre');
+          return '<div class="m-entry-row"><span class="m-entry-type ' + cls + '">' + lbl + '</span>' +
+            '<span class="m-entry-meta">' + esc(en.start_time || '') + '–' + esc(en.end_time || '') + '</span><span class="m-entry-hours">' + esc(String(en.duration_hours)) + ' t</span></div>';
+        }).join('') + '</div>' : '');
+  }
+
+  return '<div class="m-card"><h2><i data-lucide="calendar-days"></i>Min tid</h2>' +
+    '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px">' +
+      '<button class="m-header-btn" data-tidweek="-7" aria-label="Forrige uge"><i data-lucide="chevron-left"></i></button>' +
+      '<span style="font-weight:700;font-size:14px">' + weekTitle + '</span>' +
+      '<button class="m-header-btn" data-tidweek="7" aria-label="Næste uge"><i data-lucide="chevron-right"></i></button>' +
     '</div>' +
-    '<label class="m-label" for="mTidNotes">Bemærkning (valgfri)</label><textarea class="m-textarea" id="mTidNotes" rows="2"></textarea>' +
-    '<button class="m-btn m-btn-block" id="mTidSave" style="margin-top:14px"><i data-lucide="check"></i>Gem registrering</button>' +
-    (tidState.orderId ? '<button class="m-btn m-btn-secondary m-btn-block" id="mTidGoSag" style="margin-top:8px"><i data-lucide="undo-2"></i>Tilbage til sagen</button>' : '') +
+    '<div class="m-week-grid">' + grid.join('') + '</div>' +
+    (weekStart !== mondayOf(today) ? '<button class="m-btn m-btn-secondary m-btn-block" data-tidweek="0" style="margin-top:10px"><i data-lucide="calendar-check"></i>Denne uge</button>' : '') +
+    '<p style="margin:10px 0 0;font-size:13px;color:var(--m-muted)">Tryk på en dag for at registrere eller se dagens timer.</p>' +
     '</div>' +
-    queueHtml +
-    (existingToday.length ? '<div class="m-card"><h2><i data-lucide="list"></i>Registreret i dag</h2>' +
-      existingToday.map(en => {
-        const cls = en.entry_type === 'sick' ? 'sick' : en.entry_type === 'workshop' ? 'workshop' : ((String(en.material_number) === '8001') ? 'overtime' : 'order');
-        const lbl = en.entry_type === 'sick' ? 'Sygdom' : en.entry_type === 'workshop' ? 'Værksted' : (String(en.material_number) === '8001' ? 'Overtid' : 'Ordre');
-        return '<div class="m-entry-row"><span class="m-entry-type ' + cls + '">' + lbl + '</span>' +
-          '<span class="m-entry-meta">' + esc(en.start_time || '') + '–' + esc(en.end_time || '') + '</span><span class="m-entry-hours">' + esc(String(en.duration_hours)) + ' t</span></div>';
-      }).join('') + '</div>' : '');
+    formHtml +
+    queueHtml;
 }
 
 // Tid: form-state + gem (delegeret handlers)
@@ -457,6 +525,28 @@ document.addEventListener('click', async (e) => {
   }
   if (e.target.closest && e.target.closest('#mTidGoSag')) {
     navigate('#/sag/' + tidState.orderId);
+    return;
+  }
+  const weekBtn = e.target.closest && e.target.closest('[data-tidweek]');
+  if (weekBtn) {
+    const off = Number(weekBtn.dataset.tidweek);
+    tidState.weekAnchor = off === 0 ? todayStr() : addDays(mondayOf(tidState.weekAnchor), off);
+    render();
+    return;
+  }
+  const dayBtn = e.target.closest && e.target.closest('[data-tidday]');
+  if (dayBtn) {
+    tidState.date = dayBtn.dataset.tidday;
+    tidState.dayOpen = true;
+    tidState.start = '07:00';
+    tidState.end = '16:00';
+    tidState.notes = '';
+    render();
+    return;
+  }
+  if (e.target.closest && e.target.closest('#mTidClose')) {
+    tidState.dayOpen = false;
+    render();
     return;
   }
   if (!e.target.closest || !e.target.closest('#mTidSave')) return;
