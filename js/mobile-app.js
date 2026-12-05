@@ -6,7 +6,7 @@ import { queueCount, cacheClear } from './offline-queue.js';
 
 // Versionsangivelse - vises nederst i Min profil og logs i konsollen.
 // Husk at holde den i synk med CACHE_NAME i service-worker.js.
-export const APP_VERSION = '1.8-mobil (SW v200)';
+export const APP_VERSION = '1.9-mobil (SW v201)';
 try { console.log('SG Seest mobil-app v' + APP_VERSION); } catch (e) { /* ok */ }
 
 const $ = (id) => document.getElementById(id);
@@ -753,7 +753,9 @@ async function saveTimeEntry() {
       const res = await fetch('/api/time-entries?start_date=' + date + '&end_date=' + date, { headers: { Authorization: 'Bearer ' + getToken() } });
       if (res.ok) {
         const entries = await res.json();
-        const overlap = entries.some(en => hoursBetween(start, en.end_time) > 0 && hoursBetween(en.start_time, end) > 0);
+        // Den post der redigeres taelles ikke med som overlap med sig selv
+        const others = entries.filter(en => String(en.id) !== String(tidState.editId));
+        const overlap = others.some(en => hoursBetween(start, en.end_time) > 0 && hoursBetween(en.start_time, end) > 0);
         if (overlap && !confirm('Registreringen overlapper med en anden registrering samme dag. Gem alligevel?')) return;
       }
     } catch (err) { /* offline: ingen overlap-tjek */ }
